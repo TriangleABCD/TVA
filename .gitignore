@@ -8,6 +8,7 @@ build/
 
 # Android / Local configuration
 local.properties
+release/
 *.apk
 *.ap_
 *.aab
