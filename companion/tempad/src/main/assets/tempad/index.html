@@ -36,10 +36,10 @@
     }
     .brand { font-size: 20px; font-weight: 700; color: var(--amber); letter-spacing: 0.5px; }
     .sub { font-size: 12px; color: var(--muted); }
-    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 14px; }
     .tab {
-      padding: 10px 6px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--card); color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer;
+      padding: 10px 4px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--muted); font-weight: 600; font-size: 12px; cursor: pointer;
     }
     .tab.active { border-color: var(--amber); color: var(--amber-soft); background: rgba(245,158,11,0.12); }
     .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
@@ -74,6 +74,13 @@
     .badge-ok { background: rgba(34,197,94,0.18); color: #86efac; }
     .badge-warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
     .badge-bad { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .diff-box {
+      margin-top: 10px; padding: 10px; border-radius: 10px; background: #0a0c12;
+      border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px; line-height: 1.5; max-height: 220px; overflow: auto; white-space: pre;
+    }
+    .diff-add { color: #86efac; }
+    .diff-del { color: #fca5a5; }
   </style>
 </head>
 <body>
@@ -87,9 +94,10 @@
 
   <div class="tabs">
     <button class="tab active" onclick="switchTab('timeline', this)">📡 片源</button>
-    <button class="tab" onclick="switchTab('llm', this)">🔑 AI设置</button>
-    <button class="tab" onclick="switchTab('chat', this)">✨ AI观影</button>
-    <button class="tab" onclick="switchTab('push', this)">📺 搜片/投屏</button>
+    <button class="tab" onclick="switchTab('live', this)">📺 直播</button>
+    <button class="tab" onclick="switchTab('chat', this)">✨ 观影</button>
+    <button class="tab" onclick="switchTab('push', this)">🔍 投屏</button>
+    <button class="tab" onclick="switchTab('llm', this)">⚙ 设置</button>
   </div>
 
   <!-- Tab 1: Sources -->
@@ -121,21 +129,59 @@
     <div id="snapshotList" class="sub">加载中…</div>
   </section>
 
-  <!-- Tab 2: LLM Settings -->
+  <!-- Tab 1b: IPTV Live TV -->
+  <section id="panel-live" class="panel">
+    <h3>📺 电视直播源管理（M3U / TXT）</h3>
+    <div id="liveSummary" class="sub">加载中…</div>
+    <div class="row">
+      <button class="btn btn-primary" onclick="autoLoadLive()">🔍 一键加载公开直播源</button>
+      <button class="btn btn-secondary" onclick="cleanLive()">🩺 测活清洗死台</button>
+    </div>
+
+    <h3>导入自定义 M3U / TXT 直播源</h3>
+    <textarea id="liveInput" rows="3" placeholder="粘贴 M3U/TXT 直播源链接，或直接粘贴频道列表（支持 #genre# 与 #EXTM3U）"></textarea>
+    <div class="row">
+      <button class="btn btn-primary" onclick="importLive(false)">快速导入并合并多线路</button>
+      <button class="btn btn-secondary" onclick="importLive(true)">导入并测活去死台</button>
+    </div>
+    <div id="liveStatus" class="status"></div>
+
+    <h3>当前频道分组统计</h3>
+    <div id="liveGroups" class="sub">暂无直播频道</div>
+  </section>
+
+  <!-- Tab 2: LLM Settings & QuickJS Spider Self-Heal Audit -->
   <section id="panel-llm" class="panel">
+    <h3>🔑 AI 模型设置</h3>
     <label>AI 接口地址（兼容 DeepSeek / OpenAI / Gemini 等）</label>
     <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
     <label>API 密钥（仅加密保存在本地电视，绝不上传第三方）</label>
     <input id="apiKey" type="password" placeholder="sk-..." />
     <label>日常模型（找源 / 搜片 / 问答 / 字幕）</label>
     <input id="fastModel" placeholder="deepseek-chat" />
-    <label>高级模型（可选，留空同上）</label>
+    <label>高级模型（爬虫自愈修复，留空同上）</label>
     <input id="smartModel" placeholder="deepseek-chat" />
     <div class="row">
       <button class="btn btn-primary" onclick="saveLlm()">保存设置</button>
       <button class="btn btn-secondary" onclick="testLlm()">⚡ 测试连接</button>
     </div>
     <div id="llmStatus" class="status"></div>
+
+    <h3>🛠 QuickJS 脚本源沙箱自愈与代码 Diff 审计</h3>
+    <label>站点标识</label>
+    <input id="spiderKey" placeholder="例如：my_vod_site" />
+    <label>目标网页地址（AI 将提取 <4KB 精简 DOM 并在沙箱内验证 3 项断言）</label>
+    <input id="spiderUrl" placeholder="https://example.com/" />
+    <label>故障说明（可选）</label>
+    <input id="spiderError" value="目标网页改版导致列表和搜索解析为空" />
+    <div class="row">
+      <button class="btn btn-primary" onclick="healSpider()">✨ 启动沙箱自愈修复</button>
+    </div>
+    <div id="spiderStatus" class="status"></div>
+    <div id="spiderDiffBox" class="diff-box" style="display:none;"></div>
+
+    <h3>已托管脚本版本与回滚</h3>
+    <div id="spiderList" class="sub">暂无已托管 QuickJS 脚本</div>
   </section>
 
   <!-- Tab 3: AI Cinema Companion -->
@@ -200,6 +246,8 @@
       el.classList.add('active');
       document.getElementById('panel-' + id).classList.add('active');
       if (id === 'timeline') loadTimeline();
+      if (id === 'live') loadLive();
+      if (id === 'llm') loadSpiders();
     }
 
     function showStatus(elId, ok, text) {
@@ -445,6 +493,132 @@
       const data = await res.json();
       if (data.ok) showStatus('pushStatus', true, '📺 已推送到电视全屏播放！');
       else showStatus('pushStatus', false, '❌ 推送失败：' + (data.error || '未知错误'));
+    }
+
+    async function loadLive() {
+      const res = await fetch('/api/live');
+      const data = await res.json();
+      const summaryEl = document.getElementById('liveSummary');
+      const groupsEl = document.getElementById('liveGroups');
+      if (!data.channelCount) {
+        summaryEl.textContent = '暂未加载直播源，点下方「一键加载公开直播源」或粘贴 M3U/TXT 链接。';
+        groupsEl.innerHTML = '<div class="sub">暂无直播频道</div>';
+        return;
+      }
+      summaryEl.textContent = `当前源：${data.label} · 共 ${data.channelCount} 个频道 · EPG：${data.epgUrl || '默认'}`;
+      groupsEl.innerHTML = (data.groups || []).map(g =>
+        `<div class="list-item"><strong>${escapeHtml(g.name)}</strong><span class="badge badge-ok">${g.count} 台</span></div>`
+      ).join('');
+    }
+
+    async function autoLoadLive() {
+      showStatus('liveStatus', true, '⏳ 正在加载公开电视直播源并自动合并多线路…');
+      const res = await fetch('/api/live/autoload', { method: 'POST', body: '{}' });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        showStatus('liveStatus', true, `✅ 加载成功：共 ${data.summary.uniqueChannels} 个频道（原 ${data.summary.totalRawEntries} 条自动去重合并）`);
+        loadLive();
+      } else {
+        showStatus('liveStatus', false, '❌ 加载失败：' + (data.error || '请检查网络'));
+      }
+    }
+
+    async function importLive(runClean) {
+      const input = document.getElementById('liveInput').value.trim();
+      if (!input) return showStatus('liveStatus', false, '请先粘贴 M3U/TXT 链接或频道内容');
+      showStatus('liveStatus', true, runClean ? '⏳ 正在导入并并发测活去死台…' : '⏳ 正在解析并合并同名频道…');
+      const res = await fetch('/api/live/import', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ input, label: '手机导入直播源', runClean })
+      });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        showStatus('liveStatus', true, `✅ 导入成功：${data.summary.uniqueChannels} 个频道（清理失效线路 ${data.summary.prunedLines} 条）`);
+        loadLive();
+      } else {
+        showStatus('liveStatus', false, '❌ 导入失败：' + (data.error || '未知错误'));
+      }
+    }
+
+    async function cleanLive() {
+      showStatus('liveStatus', true, '⏳ 正在并发测活直播线路并剔除死台（约 10~20 秒）…');
+      const res = await fetch('/api/live/clean', { method: 'POST', body: '{}' });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        showStatus('liveStatus', true, `✅ 清洗完成：保留 ${data.summary.reachableChannels} 个可播频道，清理 ${data.summary.prunedLines} 条死链`);
+        loadLive();
+      } else {
+        showStatus('liveStatus', false, '❌ 清洗失败：' + (data.error || ''));
+      }
+    }
+
+    function renderDiffHtml(diffText) {
+      if (!diffText) return '';
+      return diffText.split('\n').map(line => {
+        const esc = escapeHtml(line);
+        if (line.startsWith('+')) return `<div class="diff-add">${esc}</div>`;
+        if (line.startsWith('-')) return `<div class="diff-del">${esc}</div>`;
+        return `<div>${esc}</div>`;
+      }).join('');
+    }
+
+    async function loadSpiders() {
+      const res = await fetch('/api/spiders');
+      const data = await res.json();
+      const el = document.getElementById('spiderList');
+      if (!data.spiders || data.spiders.length === 0) {
+        el.innerHTML = '<div class="sub">暂无已托管 QuickJS 脚本</div>';
+        return;
+      }
+      el.innerHTML = data.spiders.map(sp => {
+        const rb = sp.hasBackup
+          ? `<button class="btn btn-secondary btn-sm" onclick="rollbackSpider('${escapeHtml(sp.siteKey)}')">↩ 回滚</button>`
+          : '<span class="badge badge-ok">v' + sp.version + '</span>';
+        const diffHtml = sp.diffText ? `<div class="diff-box">${renderDiffHtml(sp.diffText)}</div>` : '';
+        return `<div style="margin-top:8px;">
+          <div class="list-item">
+            <div><strong>${escapeHtml(sp.siteKey)} · v${sp.version}</strong><div class="sub">${escapeHtml(sp.lastHealNote || '')}</div></div>
+            ${rb}
+          </div>
+          ${diffHtml}
+        </div>`;
+      }).join('');
+    }
+
+    async function healSpider() {
+      const siteKey = document.getElementById('spiderKey').value.trim();
+      const targetUrl = document.getElementById('spiderUrl').value.trim();
+      const errorHint = document.getElementById('spiderError').value.trim();
+      if (!siteKey || !targetUrl) return showStatus('spiderStatus', false, '请填写站点标识与目标网页地址');
+      showStatus('spiderStatus', true, '⏳ 正在抽取精简 DOM 骨架并由高级模型生成补丁、执行 3 项沙箱断言…');
+      const res = await fetch('/api/spiders/heal', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ siteKey, targetUrl, allowedDomain: '', errorHint })
+      });
+      const data = await res.json();
+      showStatus('spiderStatus', !!data.success, data.summary || '');
+      const diffBox = document.getElementById('spiderDiffBox');
+      if (data.diffText) {
+        diffBox.style.display = 'block';
+        diffBox.innerHTML = renderDiffHtml(data.diffText);
+      } else {
+        diffBox.style.display = 'none';
+      }
+      loadSpiders();
+    }
+
+    async function rollbackSpider(siteKey) {
+      const res = await fetch('/api/spiders/rollback', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ siteKey })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showStatus('spiderStatus', true, `↩ 已回滚 ${siteKey} 至上一稳定版本`);
+        loadSpiders();
+      } else {
+        showStatus('spiderStatus', false, '❌ 回滚失败：' + (data.error || ''));
+      }
     }
 
     function escapeHtml(s) {

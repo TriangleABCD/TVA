@@ -40,7 +40,6 @@ fun SearchScreen(
     onSearch: (String) -> Unit,
     onFuzzySearch: (String) -> Unit,
     onOpenDetail: (siteKey: String, vodId: String) -> Unit,
-    onBack: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -67,7 +66,11 @@ fun SearchScreen(
                     color = TvaColors.TextSecondary,
                 )
             }
-            TvaPillButton(text = "返回首页", leadingEmoji = "←", onClick = onBack)
+            Text(
+                text = "按返回键回首页",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvaColors.TextSecondary,
+            )
         }
 
         Row(

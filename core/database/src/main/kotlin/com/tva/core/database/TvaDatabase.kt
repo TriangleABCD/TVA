@@ -5,13 +5,17 @@ import android.content.SharedPreferences
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.tva.core.database.dao.LivePlaylistDao
 import com.tva.core.database.dao.QuickJsSpiderDao
 import com.tva.core.database.dao.SiteHealthDao
 import com.tva.core.database.dao.SubtitleCacheDao
 import com.tva.core.database.dao.TimelineSnapshotDao
 import com.tva.core.database.dao.WatchHistoryDao
+import com.tva.core.database.entity.LivePlaylistEntity
 import com.tva.core.database.entity.QuickJsSpiderEntity
 import com.tva.core.database.entity.SiteHealthEntity
 import com.tva.core.database.entity.SubtitleCacheEntity
@@ -37,8 +41,9 @@ import javax.inject.Singleton
         WatchHistoryEntity::class,
         SubtitleCacheEntity::class,
         QuickJsSpiderEntity::class,
+        LivePlaylistEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class TvaDatabase : RoomDatabase() {
@@ -47,6 +52,7 @@ abstract class TvaDatabase : RoomDatabase() {
     abstract fun watchHistoryDao(): WatchHistoryDao
     abstract fun subtitleCacheDao(): SubtitleCacheDao
     abstract fun quickJsSpiderDao(): QuickJsSpiderDao
+    abstract fun livePlaylistDao(): LivePlaylistDao
 }
 
 @Singleton
@@ -106,10 +112,30 @@ class LlmConfigStore @Inject constructor(
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `live_playlists` (
+                    `id` TEXT NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `sourceUrl` TEXT NOT NULL,
+                    `epgUrl` TEXT NOT NULL,
+                    `channelsJson` TEXT NOT NULL,
+                    `channelCount` INTEGER NOT NULL,
+                    `updatedAtEpochMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent(),
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideTvaDatabase(@ApplicationContext context: Context): TvaDatabase =
         Room.databaseBuilder(context, TvaDatabase::class.java, "tva_sacred_timeline.db")
+            .addMigrations(MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
@@ -127,4 +153,7 @@ object DatabaseModule {
 
     @Provides
     fun provideQuickJsSpiderDao(db: TvaDatabase): QuickJsSpiderDao = db.quickJsSpiderDao()
+
+    @Provides
+    fun provideLivePlaylistDao(db: TvaDatabase): LivePlaylistDao = db.livePlaylistDao()
 }

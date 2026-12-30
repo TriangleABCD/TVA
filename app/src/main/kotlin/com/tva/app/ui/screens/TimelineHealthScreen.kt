@@ -15,15 +15,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import com.tva.app.ui.TvaUiState
 import com.tva.core.designsystem.components.TvaBadge
 import com.tva.core.designsystem.components.TvaFocusCard
 import com.tva.core.designsystem.components.TvaPillButton
 import com.tva.core.designsystem.theme.TvaColors
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -34,8 +39,14 @@ fun TimelineHealthScreen(
     onReAudit: () -> Unit,
     onRollback: (Long) -> Unit,
     onOpenTemPad: () -> Unit,
-    onBack: () -> Unit,
 ) {
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { primaryFocus.requestFocus() }
+        delay(150L)
+        runCatching { primaryFocus.requestFocus() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -61,7 +72,11 @@ fun TimelineHealthScreen(
                     color = TvaColors.TextSecondary,
                 )
             }
-            TvaPillButton(text = "返回首页", leadingEmoji = "←", onClick = onBack)
+            Text(
+                text = "按返回键回首页",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvaColors.TextSecondary,
+            )
         }
 
         // Summary Action Bar
@@ -100,6 +115,7 @@ fun TimelineHealthScreen(
                     leadingEmoji = "🔍",
                     accent = true,
                     onClick = onAutoFindSources,
+                    modifier = Modifier.focusRequester(primaryFocus),
                 )
                 TvaPillButton(
                     text = if (uiState.aiDiscoveringSources) "AI 搜索中…" else "AI 全网找新源",
@@ -203,6 +219,46 @@ fun TimelineHealthScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // QuickJS Spider Self-Heal Status Board
+        if (uiState.quickJsSpiders.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TvaColors.SurfaceCard)
+                    .border(1.dp, TvaColors.BorderSubtle, RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "🛠 已托管脚本源与 AI 自愈记录（可在手机助手查看代码变更与回滚）",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TvaColors.TvaAmberSoft,
+                )
+                uiState.quickJsSpiders.forEach { spider ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${spider.siteKey} · v${spider.version}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TvaColors.TextPrimary,
+                            )
+                            Text(
+                                text = spider.lastHealNote.ifBlank { "正常运行中" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TvaColors.TextSecondary,
+                            )
+                        }
+                        TvaBadge(text = "v${spider.version}")
                     }
                 }
             }

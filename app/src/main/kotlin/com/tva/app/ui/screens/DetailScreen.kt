@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -37,13 +40,15 @@ import com.tva.core.designsystem.components.TvaBadge
 import com.tva.core.designsystem.components.TvaPillButton
 import com.tva.core.designsystem.theme.TvaColors
 import com.tva.core.model.VodDetail
+import kotlinx.coroutines.delay
 
 @Composable
 fun DetailScreen(
     uiState: TvaUiState,
     onPlayEpisode: (detail: VodDetail, groupIndex: Int, episodeIndex: Int) -> Unit,
-    onBack: () -> Unit,
 ) {
+    val playButtonFocus = remember { FocusRequester() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -62,7 +67,11 @@ fun DetailScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = TvaColors.TvaAmber,
             )
-            TvaPillButton(text = "返回", leadingEmoji = "←", onClick = onBack)
+            Text(
+                text = "按遥控器返回键返回",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvaColors.TextSecondary,
+            )
         }
 
         when {
@@ -151,11 +160,17 @@ fun DetailScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         if (activeGroup != null && activeGroup.episodes.isNotEmpty()) {
+                            LaunchedEffect(detail.id) {
+                                runCatching { playButtonFocus.requestFocus() }
+                                delay(150L)
+                                runCatching { playButtonFocus.requestFocus() }
+                            }
                             TvaPillButton(
                                 text = "立即播放 · ${activeGroup.episodes.first().name}",
                                 leadingEmoji = "▶",
                                 accent = true,
                                 onClick = { onPlayEpisode(detail, realGroupIdx, 0) },
+                                modifier = Modifier.focusRequester(playButtonFocus),
                             )
                         }
                     }

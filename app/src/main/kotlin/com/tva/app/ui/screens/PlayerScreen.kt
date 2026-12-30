@@ -81,7 +81,6 @@ fun PlayerScreen(
     onToggleBilingual: () -> Unit,
     onToggleAdSkip: () -> Unit,
     onShowPill: (icon: String, text: String) -> Unit,
-    onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val streamUrl = session.currentEpisode?.url.orEmpty()
@@ -590,7 +589,10 @@ fun PlayerScreen(
                             color = TvaColors.TextPrimary,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         TvaPillButton(
                             text = if (isPlaying) "暂停" else "播放",
                             leadingEmoji = if (isPlaying) "⏸" else "▶",
@@ -608,8 +610,11 @@ fun PlayerScreen(
                                 onToggleCompanionDrawer(true)
                             },
                         )
-                        TvaPillButton(text = "收起菜单", onClick = { showOverlay = false })
-                        TvaPillButton(text = "退出播放", leadingEmoji = "←", onClick = onBack)
+                        Text(
+                            text = "返回键收起/退出 · 菜单键开关",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TvaColors.TextSecondary,
+                        )
                     }
                 }
 
@@ -782,12 +787,10 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = TvaColors.TvaAmber,
                     )
-                    TvaPillButton(
-                        text = "继续观看",
-                        onClick = {
-                            onToggleCompanionDrawer(false)
-                            exoPlayer.play()
-                        },
+                    Text(
+                        text = "按返回键继续观看",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvaColors.TextSecondary,
                     )
                 }
 

@@ -11,7 +11,11 @@ import com.tva.core.model.AgentEvent
 import com.tva.core.model.CompanionQaAnswer
 import com.tva.core.model.FuzzySearchResult
 import com.tva.core.model.HealthReport
+import com.tva.core.model.LiveChannel
+import com.tva.core.model.LiveChannelEpg
+import com.tva.core.model.LiveChannelGroup
 import com.tva.core.model.LlmConfig
+import com.tva.core.model.QuickJsSpiderRecord
 import com.tva.core.model.SiteConfig
 import com.tva.core.model.StatusPillMessage
 import com.tva.core.model.SubtitleCue
@@ -24,7 +28,9 @@ import com.tva.core.model.VodItem
 import com.tva.core.model.VodPlayGroup
 import com.tva.core.model.WatchHistoryItem
 import com.tva.engine.agent.AiMediaDiscoveryWorkflow
+import com.tva.engine.agent.LiveTvManager
 import com.tva.engine.agent.OpenAiCompatibleClient
+import com.tva.engine.agent.QuickJsSpiderSelfHealWorkflow
 import com.tva.engine.agent.SacredTimelineManager
 import com.tva.engine.agent.SourceDiscoveryWorkflow
 import com.tva.engine.agent.SpoilerFreeCompanionWorkflow
@@ -110,6 +116,19 @@ data class TvaUiState(
     val subtitleTranslationProgress: String = "",
     val adSkipEnabled: Boolean = true,
     val adSkipIntervals: List<AdSkipInterval> = emptyList(),
+    // M3: IPTV Live TV & EPG
+    val liveSourceLabel: String = "",
+    val liveEpgUrl: String = "",
+    val liveChannels: List<LiveChannel> = emptyList(),
+    val liveGroups: List<LiveChannelGroup> = emptyList(),
+    val currentLiveChannelIndex: Int = 0,
+    val currentLiveLineIndex: Int = 0,
+    val currentLiveEpg: LiveChannelEpg? = null,
+    val loadingLive: Boolean = false,
+    val cleaningLive: Boolean = false,
+    val liveStatusMessage: String = "",
+    // M3: QuickJS Spiders
+    val quickJsSpiders: List<QuickJsSpiderRecord> = emptyList(),
 )
 
 @HiltViewModel
@@ -124,6 +143,8 @@ class TvaMainViewModel @Inject constructor(
     private val mediaDiscoveryWorkflow: AiMediaDiscoveryWorkflow,
     private val companionWorkflow: SpoilerFreeCompanionWorkflow,
     private val subtitleAiEngine: SubtitleAiEngine,
+    private val liveTvManager: LiveTvManager,
+    private val spiderSelfHealWorkflow: QuickJsSpiderSelfHealWorkflow,
     val playerFactory: TvaPlayerFactory,
 ) : ViewModel() {
 
@@ -140,6 +161,8 @@ class TvaMainViewModel @Inject constructor(
     private var sceneRecJob: Job? = null
     private var companionJob: Job? = null
     private var subtitleJob: Job? = null
+    private var liveJob: Job? = null
+    private var epgJob: Job? = null
 
     @Volatile
     private var latestPlayerPositionMs: Long = 0L
@@ -229,6 +252,115 @@ class TvaMainViewModel @Inject constructor(
         viewModelScope.launch {
             temPadServer.pushSubtitleEvents.collect { ev ->
                 loadExternalSubtitle(ev.urlOrSrt, ev.autoTranslate)
+            }
+        }
+        viewModelScope.launch {
+            liveTvManager.observeActivePlaylist().collect { playlist ->
+                if (playlist != null) {
+                    _uiState.update { state ->
+                        val safeCh = state.currentLiveChannelIndex.coerceIn(0, (playlist.channels.size - 1).coerceAtLeast(0))
+                        state.copy(
+                            liveSourceLabel = playlist.label,
+                            liveEpgUrl = playlist.epgUrl,
+                            liveChannels = playlist.channels,
+                            liveGroups = playlist.groups,
+                            currentLiveChannelIndex = safeCh,
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            spiderSelfHealWorkflow.observeSpiders().collect { spiders ->
+                _uiState.update { it.copy(quickJsSpiders = spiders) }
+            }
+        }
+    }
+
+    // --- M3: IPTV Live TV & EPG ---
+
+    fun autoLoadLiveChannels() {
+        if (_uiState.value.loadingLive) return
+        liveJob?.cancel()
+        liveJob = viewModelScope.launch {
+            _uiState.update { it.copy(loadingLive = true, liveStatusMessage = "正在加载公开直播源…") }
+            showPill(icon = "📺", text = "正在加载公开电视直播源…")
+            val res = liveTvManager.autoLoadDefaultLiveSources { msg ->
+                _uiState.update { it.copy(liveStatusMessage = msg) }
+            }
+            _uiState.update { it.copy(loadingLive = false) }
+            res.fold(
+                onSuccess = { summary ->
+                    _uiState.update {
+                        it.copy(
+                            liveStatusMessage = "已加载 ${summary.uniqueChannels} 个频道（原 ${summary.totalRawEntries} 条自动合并多线路）",
+                            currentLiveChannelIndex = 0,
+                            currentLiveLineIndex = 0,
+                        )
+                    }
+                    showPill(icon = "✅", text = "已加载 ${summary.uniqueChannels} 个直播频道！")
+                    refreshCurrentLiveEpg()
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "直播源加载失败"
+                    _uiState.update { it.copy(liveStatusMessage = msg) }
+                    showPill(icon = "⚠", text = msg.take(40), isWarning = true)
+                },
+            )
+        }
+    }
+
+    fun cleanLiveChannels() {
+        if (_uiState.value.cleaningLive) return
+        liveJob?.cancel()
+        liveJob = viewModelScope.launch {
+            _uiState.update { it.copy(cleaningLive = true, liveStatusMessage = "正在并发测活并剔除死台…") }
+            showPill(icon = "🩺", text = "正在并发检测直播线路并清理死台…")
+            val res = liveTvManager.cleanActivePlaylist(
+                llmConfig = llmConfigStore.current(),
+                onProgress = { msg -> _uiState.update { it.copy(liveStatusMessage = msg) } },
+            )
+            _uiState.update { it.copy(cleaningLive = false) }
+            res.fold(
+                onSuccess = { summary ->
+                    val msg = "清洗完成：保留 ${summary.reachableChannels} 个可播频道，清理 ${summary.prunedLines} 条失效线路"
+                    _uiState.update { it.copy(liveStatusMessage = msg) }
+                    showPill(icon = "✅", text = msg)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "直播清洗失败"
+                    _uiState.update { it.copy(liveStatusMessage = msg) }
+                    showPill(icon = "⚠", text = msg.take(40), isWarning = true)
+                },
+            )
+        }
+    }
+
+    fun selectLiveChannel(channelIndex: Int, lineIndex: Int = 0) {
+        val channels = _uiState.value.liveChannels
+        if (channels.isEmpty()) return
+        val safeCh = channelIndex.coerceIn(0, channels.lastIndex)
+        val lines = channels[safeCh].lines
+        val safeLine = lineIndex.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+        _uiState.update {
+            it.copy(
+                currentLiveChannelIndex = safeCh,
+                currentLiveLineIndex = safeLine,
+                currentLiveEpg = null,
+            )
+        }
+        refreshCurrentLiveEpg()
+    }
+
+    fun refreshCurrentLiveEpg() {
+        val state = _uiState.value
+        val ch = state.liveChannels.getOrNull(state.currentLiveChannelIndex) ?: return
+        epgJob?.cancel()
+        epgJob = viewModelScope.launch {
+            val epg = liveTvManager.fetchChannelEpg(ch, state.liveEpgUrl)
+            _uiState.update { s ->
+                val activeCh = s.liveChannels.getOrNull(s.currentLiveChannelIndex)
+                if (activeCh?.id == ch.id) s.copy(currentLiveEpg = epg) else s
             }
         }
     }

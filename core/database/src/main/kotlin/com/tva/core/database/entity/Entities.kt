@@ -58,3 +58,14 @@ data class QuickJsSpiderEntity(
     val updatedAtEpochMs: Long,
     val lastHealNote: String,
 )
+
+@Entity(tableName = "live_playlists")
+data class LivePlaylistEntity(
+    @PrimaryKey val id: String = "active",
+    val label: String,
+    val sourceUrl: String,
+    val epgUrl: String,
+    val channelsJson: String,
+    val channelCount: Int,
+    val updatedAtEpochMs: Long,
+)

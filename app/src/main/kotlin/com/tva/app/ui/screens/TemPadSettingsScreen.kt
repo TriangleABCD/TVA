@@ -17,9 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
@@ -27,13 +31,20 @@ import com.tva.app.ui.TvaUiState
 import com.tva.core.designsystem.components.TvaBadge
 import com.tva.core.designsystem.components.TvaPillButton
 import com.tva.core.designsystem.theme.TvaColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun TemPadSettingsScreen(
     uiState: TvaUiState,
     onTestLlm: () -> Unit,
-    onBack: () -> Unit,
 ) {
+    val testButtonFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { testButtonFocus.requestFocus() }
+        delay(150L)
+        runCatching { testButtonFocus.requestFocus() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -53,12 +64,16 @@ fun TemPadSettingsScreen(
                     color = TvaColors.TvaAmber,
                 )
                 Text(
-                    text = "不用遥控器打字：同一 Wi-Fi 下手机扫二维码即可配置 AI 密钥、找片和投屏",
+                    text = "不用遥控器打字：同一 Wi-Fi 下手机扫二维码即可配置 AI 密钥、找片、管直播与看代码修复",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvaColors.TextSecondary,
                 )
             }
-            TvaPillButton(text = "返回首页", leadingEmoji = "←", onClick = onBack)
+            Text(
+                text = "按返回键回首页",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvaColors.TextSecondary,
+            )
         }
 
         Row(
@@ -161,6 +176,7 @@ fun TemPadSettingsScreen(
                     leadingEmoji = "⚡",
                     accent = true,
                     onClick = onTestLlm,
+                    modifier = Modifier.focusRequester(testButtonFocus),
                 )
             }
         }

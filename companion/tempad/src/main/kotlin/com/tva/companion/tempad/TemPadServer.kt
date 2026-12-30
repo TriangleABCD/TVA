@@ -4,12 +4,17 @@ import android.content.Context
 import com.tva.core.database.LlmConfigStore
 import com.tva.core.model.AgentEvent
 import com.tva.core.model.HealthReport
+import com.tva.core.model.LivePlaylistSummary
 import com.tva.core.model.LlmConfig
+import com.tva.core.model.QuickJsSpiderRecord
+import com.tva.core.model.SpiderSelfHealResult
 import com.tva.core.model.TimelineAuditSummary
 import com.tva.core.model.TimelineSnapshot
 import com.tva.core.model.VerifiedRecommendationResult
 import com.tva.engine.agent.AiMediaDiscoveryWorkflow
+import com.tva.engine.agent.LiveTvManager
 import com.tva.engine.agent.OpenAiCompatibleClient
+import com.tva.engine.agent.QuickJsSpiderSelfHealWorkflow
 import com.tva.engine.agent.SacredTimelineManager
 import com.tva.engine.agent.SourceDiscoveryWorkflow
 import com.tva.engine.agent.TvaAgentRuntime
@@ -131,6 +136,65 @@ private data class TestConnectionResponse(
     val error: String = "",
 )
 
+@Serializable
+private data class LiveGroupCountDto(
+    val name: String,
+    val count: Int,
+)
+
+@Serializable
+private data class LiveStateResponse(
+    val label: String = "",
+    val sourceUrl: String = "",
+    val epgUrl: String = "",
+    val channelCount: Int = 0,
+    val groups: List<LiveGroupCountDto> = emptyList(),
+)
+
+@Serializable
+private data class ImportLiveRequest(
+    val input: String,
+    val label: String = "手机导入直播源",
+    val runClean: Boolean = false,
+)
+
+@Serializable
+private data class LiveActionResponse(
+    val ok: Boolean,
+    val summary: LivePlaylistSummary? = null,
+    val error: String = "",
+)
+
+@Serializable
+private data class SpiderAuditItemDto(
+    val siteKey: String,
+    val version: Int,
+    val lastHealNote: String,
+    val hasBackup: Boolean,
+    val diffText: String,
+    val scriptPreview: String,
+)
+
+@Serializable
+private data class SpiderListResponse(
+    val spiders: List<SpiderAuditItemDto> = emptyList(),
+)
+
+@Serializable
+private data class SpiderHealRequest(
+    val siteKey: String,
+    val targetUrl: String,
+    val allowedDomain: String,
+    val brokenScript: String = "",
+    val errorHint: String = "网页结构变更，解析返回空结果",
+    val testKeyword: String = "流浪地球",
+)
+
+@Serializable
+private data class SpiderRollbackRequest(
+    val siteKey: String,
+)
+
 /**
  * Embedded LAN HTTP server for the mobile companion web UI ("手机助手").
  */
@@ -143,6 +207,8 @@ class TemPadServer @Inject constructor(
     private val timelineManager: SacredTimelineManager,
     private val discoveryWorkflow: SourceDiscoveryWorkflow,
     private val mediaDiscoveryWorkflow: AiMediaDiscoveryWorkflow,
+    private val liveTvManager: LiveTvManager,
+    private val spiderSelfHealWorkflow: QuickJsSpiderSelfHealWorkflow,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -215,6 +281,13 @@ class TemPadServer @Inject constructor(
                     method == Method.POST && path == "/api/tv/play" -> handlePushPlay(readBody(session))
                     method == Method.POST && path == "/api/tv/search" -> handlePushSearch(readBody(session))
                     method == Method.POST && path == "/api/tv/subtitle" -> handlePushSubtitle(readBody(session))
+                    method == Method.GET && path == "/api/live" -> handleGetLive()
+                    method == Method.POST && path == "/api/live/autoload" -> handleAutoLoadLive()
+                    method == Method.POST && path == "/api/live/import" -> handleImportLive(readBody(session))
+                    method == Method.POST && path == "/api/live/clean" -> handleCleanLive()
+                    method == Method.GET && path == "/api/spiders" -> handleGetSpiders()
+                    method == Method.POST && path == "/api/spiders/heal" -> handleHealSpider(readBody(session))
+                    method == Method.POST && path == "/api/spiders/rollback" -> handleRollbackSpider(readBody(session))
                     else -> jsonResponse(NanoHTTPD.Response.Status.NOT_FOUND, """{"error":"Not Found: $path"}""")
                 }
             } catch (e: Exception) {
@@ -505,6 +578,135 @@ class TemPadServer @Inject constructor(
         _pushSearchEvents.tryEmit(q to req.fuzzy)
         _notifications.tryEmit(if (req.fuzzy) "✨ 手机发起 AI 凭剧情找片" else "🔍 手机推送搜索: $q")
         return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
+    }
+
+    private fun handleGetLive(): NanoHTTPD.Response {
+        val active = runBlocking { liveTvManager.getActivePlaylist() }
+        val resp = if (active != null) {
+            LiveStateResponse(
+                label = active.label,
+                sourceUrl = active.sourceUrl,
+                epgUrl = active.epgUrl,
+                channelCount = active.channels.size,
+                groups = active.groups.map { LiveGroupCountDto(it.name, it.channels.size) },
+            )
+        } else {
+            LiveStateResponse()
+        }
+        return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(LiveStateResponse.serializer(), resp))
+    }
+
+    private fun handleAutoLoadLive(): NanoHTTPD.Response {
+        _notifications.tryEmit("📺 正在从公开源加载电视直播频道…")
+        val res = runBlocking { liveTvManager.autoLoadDefaultLiveSources() }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 已加载 ${summary.uniqueChannels} 个电视直播频道！")
+                LiveActionResponse(ok = true, summary = summary)
+            },
+            onFailure = { err -> LiveActionResponse(ok = false, error = err.message ?: "加载直播源失败") },
+        )
+        return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(LiveActionResponse.serializer(), resp))
+    }
+
+    private fun handleImportLive(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(ImportLiveRequest.serializer(), rawBody)
+        _notifications.tryEmit("📺 正在导入自定义直播源…")
+        val res = runBlocking {
+            liveTvManager.importPlaylist(
+                input = req.input,
+                label = req.label.ifBlank { "手机导入直播源" },
+                runQuickClean = req.runClean,
+                llmConfig = llmConfigStore.current(),
+            )
+        }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 已导入 ${summary.uniqueChannels} 个直播频道！")
+                LiveActionResponse(ok = true, summary = summary)
+            },
+            onFailure = { err -> LiveActionResponse(ok = false, error = err.message ?: "导入直播源失败") },
+        )
+        return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(LiveActionResponse.serializer(), resp))
+    }
+
+    private fun handleCleanLive(): NanoHTTPD.Response {
+        _notifications.tryEmit("🩺 正在并发检测直播频道并清洗死台…")
+        val res = runBlocking { liveTvManager.cleanActivePlaylist(llmConfig = llmConfigStore.current()) }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 直播清洗完成：保留 ${summary.reachableChannels} 台，清理 ${summary.prunedLines} 条失效线路")
+                LiveActionResponse(ok = true, summary = summary)
+            },
+            onFailure = { err -> LiveActionResponse(ok = false, error = err.message ?: "清洗失败") },
+        )
+        return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(LiveActionResponse.serializer(), resp))
+    }
+
+    private fun handleGetSpiders(): NanoHTTPD.Response {
+        val list = runBlocking { spiderSelfHealWorkflow.getAllSpiders() }
+        val items = list.map { sp: QuickJsSpiderRecord ->
+            val diff = if (!sp.previousScriptCode.isNullOrBlank()) {
+                spiderSelfHealWorkflow.computeLineDiff(sp.previousScriptCode.orEmpty(), sp.scriptCode)
+            } else {
+                ""
+            }
+            SpiderAuditItemDto(
+                siteKey = sp.siteKey,
+                version = sp.version,
+                lastHealNote = sp.lastHealNote,
+                hasBackup = !sp.previousScriptCode.isNullOrBlank(),
+                diffText = diff,
+                scriptPreview = sp.scriptCode.take(600),
+            )
+        }
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(SpiderListResponse.serializer(), SpiderListResponse(items)),
+        )
+    }
+
+    private fun handleHealSpider(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(SpiderHealRequest.serializer(), rawBody)
+        require(req.siteKey.isNotBlank() && req.targetUrl.isNotBlank()) { "请填写站点标识与目标网址" }
+        val domain = req.allowedDomain.ifBlank {
+            runCatching { java.net.URI(req.targetUrl).host.orEmpty() }.getOrDefault("")
+        }
+        _notifications.tryEmit("🛠 AI 正在沙箱自愈脚本爬虫：${req.siteKey}…")
+        val result: SpiderSelfHealResult = runBlocking {
+            spiderSelfHealWorkflow.selfHeal(
+                config = llmConfigStore.current(),
+                siteKey = req.siteKey.trim(),
+                targetUrl = req.targetUrl.trim(),
+                allowedDomain = domain,
+                brokenScript = req.brokenScript.ifBlank { null },
+                errorHint = req.errorHint,
+                testKeyword = req.testKeyword.ifBlank { "流浪地球" },
+                forceRun = true,
+            )
+        }
+        if (result.success) {
+            _notifications.tryEmit("✅ 爬虫 ${req.siteKey} 自愈通过（v${result.newVersion}）")
+        }
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(SpiderSelfHealResult.serializer(), result),
+        )
+    }
+
+    private fun handleRollbackSpider(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(SpiderRollbackRequest.serializer(), rawBody)
+        val res = runBlocking { spiderSelfHealWorkflow.rollbackSpider(req.siteKey) }
+        return res.fold(
+            onSuccess = { rec ->
+                _notifications.tryEmit("↩ 已回滚爬虫 ${rec.siteKey} 至上一版本")
+                jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true,"version":${rec.version}}""")
+            },
+            onFailure = { err ->
+                val msg = (err.message ?: "回滚失败").replace("\"", "'")
+                jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":false,"error":"$msg"}""")
+            },
+        )
     }
 
     private fun readBody(session: NanoHTTPD.IHTTPSession): String {

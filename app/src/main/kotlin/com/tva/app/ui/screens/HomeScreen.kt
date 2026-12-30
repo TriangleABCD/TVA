@@ -1,5 +1,6 @@
 package com.tva.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -20,10 +21,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.tva.app.ui.TvaMainViewModel
 import com.tva.app.ui.TvaUiState
@@ -42,15 +52,39 @@ fun HomeScreen(
     onSelectSite: (String) -> Unit,
     onSelectCategory: (String) -> Unit,
     onOpenVodDetail: (siteKey: String, vodId: String) -> Unit,
+    onOpenLiveTv: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTimelineHealth: () -> Unit,
     onOpenTemPadSettings: () -> Unit,
     onPlayDemo: (title: String, url: String) -> Unit,
+    onShowPill: (icon: String, text: String) -> Unit,
+    onExitApp: () -> Unit,
 ) {
+    var lastBackPressedAt by remember { mutableLongStateOf(0L) }
+
+    // TV standard double-Back to exit so users don't leave the app accidentally
+    BackHandler {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressedAt <= 2_200L) {
+            onExitApp()
+        } else {
+            lastBackPressedAt = now
+            onShowPill("↩", "再按一次返回键退出 TVA")
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TvaColors.BackgroundDeep)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
+                    onOpenTimelineHealth()
+                    true
+                } else {
+                    false
+                }
+            }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 48.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -89,6 +123,11 @@ fun HomeScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvaPillButton(
+                    text = if (uiState.liveChannels.isNotEmpty()) "电视直播 (${uiState.liveChannels.size})" else "电视直播",
+                    leadingEmoji = "📺",
+                    onClick = onOpenLiveTv,
+                )
                 TvaPillButton(text = "搜片/AI找片", leadingEmoji = "🔍", onClick = onOpenSearch)
                 TvaPillButton(
                     text = "片源管理 (${uiState.activeSites.size})",

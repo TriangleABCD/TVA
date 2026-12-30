@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.tva.core.database.entity.LivePlaylistEntity
 import com.tva.core.database.entity.QuickJsSpiderEntity
 import com.tva.core.database.entity.SiteHealthEntity
 import com.tva.core.database.entity.SubtitleCacheEntity
@@ -80,9 +81,27 @@ interface SubtitleCacheDao {
 
 @Dao
 interface QuickJsSpiderDao {
+    @Query("SELECT * FROM quickjs_spiders ORDER BY updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<QuickJsSpiderEntity>>
+
+    @Query("SELECT * FROM quickjs_spiders ORDER BY updatedAtEpochMs DESC")
+    suspend fun getAll(): List<QuickJsSpiderEntity>
+
     @Query("SELECT * FROM quickjs_spiders WHERE siteKey = :siteKey LIMIT 1")
     suspend fun get(siteKey: String): QuickJsSpiderEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: QuickJsSpiderEntity)
+}
+
+@Dao
+interface LivePlaylistDao {
+    @Query("SELECT * FROM live_playlists WHERE id = 'active' LIMIT 1")
+    fun observeActive(): Flow<LivePlaylistEntity?>
+
+    @Query("SELECT * FROM live_playlists WHERE id = 'active' LIMIT 1")
+    suspend fun getActive(): LivePlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LivePlaylistEntity)
 }

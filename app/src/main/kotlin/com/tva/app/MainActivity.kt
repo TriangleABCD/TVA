@@ -20,6 +20,7 @@ import com.tva.app.ui.ActivePlaybackSession
 import com.tva.app.ui.TvaMainViewModel
 import com.tva.app.ui.screens.DetailScreen
 import com.tva.app.ui.screens.HomeScreen
+import com.tva.app.ui.screens.LiveTvScreen
 import com.tva.app.ui.screens.PlayerScreen
 import com.tva.app.ui.screens.SearchScreen
 import com.tva.app.ui.screens.TemPadSettingsScreen
@@ -63,10 +64,24 @@ class MainActivity : ComponentActivity() {
                                 onSelectSite = { viewModel.selectSite(it) },
                                 onSelectCategory = { viewModel.selectCategory(it) },
                                 onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
+                                onOpenLiveTv = { navController.navigate("live") },
                                 onOpenSearch = { navController.navigate("search") },
                                 onOpenTimelineHealth = { navController.navigate("timeline") },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
                                 onPlayDemo = { title, url -> viewModel.openDirectStreamPlayback(title, url) },
+                                onShowPill = { icon, text -> viewModel.showPill(icon, text) },
+                                onExitApp = { finish() },
+                            )
+                        }
+                        composable("live") {
+                            LiveTvScreen(
+                                uiState = uiState,
+                                playerFactory = viewModel.playerFactory,
+                                onAutoLoadLive = { viewModel.autoLoadLiveChannels() },
+                                onCleanLiveChannels = { viewModel.cleanLiveChannels() },
+                                onSelectChannel = { chIdx, lineIdx -> viewModel.selectLiveChannel(chIdx, lineIdx) },
+                                onRefreshEpg = { viewModel.refreshCurrentLiveEpg() },
+                                onShowPill = { icon, text -> viewModel.showPill(icon, text) },
                             )
                         }
                         composable("search") {
@@ -76,7 +91,6 @@ class MainActivity : ComponentActivity() {
                                 onSearch = { viewModel.performSearch(it) },
                                 onFuzzySearch = { viewModel.performFuzzySearch(it) },
                                 onOpenDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
-                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("detail") {
@@ -85,7 +99,6 @@ class MainActivity : ComponentActivity() {
                                 onPlayEpisode = { detail, gIdx, epIdx ->
                                     viewModel.startVodPlayback(detail, gIdx, epIdx)
                                 },
-                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("timeline") {
@@ -96,14 +109,12 @@ class MainActivity : ComponentActivity() {
                                 onReAudit = { viewModel.reAuditActiveTimeline() },
                                 onRollback = { viewModel.rollbackTimeline(it) },
                                 onOpenTemPad = { navController.navigate("tempad") },
-                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("tempad") {
                             TemPadSettingsScreen(
                                 uiState = uiState,
                                 onTestLlm = { viewModel.testLlmConnection() },
-                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("player") {
@@ -131,12 +142,11 @@ class MainActivity : ComponentActivity() {
                                 onToggleBilingual = { viewModel.toggleBilingualSubtitles() },
                                 onToggleAdSkip = { viewModel.toggleAdSkipEnabled() },
                                 onShowPill = { icon, text -> viewModel.showPill(icon, text) },
-                                onBack = { navController.popBackStack() },
                             )
                         }
                     }
 
-                    // Global L1 Status Pill (top-right, non-intrusive)
+                    // Global L1 Status Pill (top-center so it never obscures top-right controls)
                     val pill = uiState.activeStatusPill
                     TvaStatusPill(
                         visible = pill != null,
@@ -144,8 +154,8 @@ class MainActivity : ComponentActivity() {
                         text = pill?.text.orEmpty(),
                         isWarning = pill?.isWarning == true,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 28.dp, end = 48.dp),
+                            .align(Alignment.TopCenter)
+                            .padding(top = 18.dp),
                     )
                 }
             }
