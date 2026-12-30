@@ -77,6 +77,10 @@ fun PlayerScreen(
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onToggleCompanionDrawer: (Boolean) -> Unit,
     onAskCompanion: (question: String, positionMs: Long) -> Unit,
+    onToggleSubtitleDisplay: () -> Unit,
+    onCycleSubtitle: () -> Unit,
+    onSearchSubtitles: () -> Unit,
+    onAdjustSubtitleOffset: (deltaMs: Long) -> Unit,
     onTranslateSubtitles: (positionMs: Long) -> Unit,
     onToggleBilingual: () -> Unit,
     onToggleAdSkip: () -> Unit,
@@ -221,7 +225,13 @@ fun PlayerScreen(
     }
 
     // 250ms playback ticker: position, subtitle sync, ad-skip, stall watchdog, periodic progress save
-    LaunchedEffect(exoPlayer, uiState.loadedSubtitles, uiState.adSkipIntervals, uiState.adSkipEnabled) {
+    LaunchedEffect(
+        exoPlayer,
+        uiState.loadedSubtitles,
+        uiState.subtitleOffsetMs,
+        uiState.adSkipIntervals,
+        uiState.adSkipEnabled,
+    ) {
         var bufferingTicks = 0
         var saveCounter = 0
         while (true) {
@@ -233,7 +243,8 @@ fun PlayerScreen(
             onReportPosition(pos)
 
             activeCue = if (uiState.loadedSubtitles.isNotEmpty()) {
-                SrtParser.findActiveCue(uiState.loadedSubtitles, pos)
+                val syncedPos = (pos + uiState.subtitleOffsetMs).coerceAtLeast(0L)
+                SrtParser.findActiveCue(uiState.loadedSubtitles, syncedPos)
             } else {
                 null
             }
@@ -464,9 +475,9 @@ fun PlayerScreen(
             }
         }
 
-        // Big-Screen Bilingual Subtitle Overlay
+        // Big-Screen Bilingual Subtitle Overlay (hidden by default on auto-mount to avoid overlapping hardcoded subs)
         val cue = activeCue
-        if (cue != null && !uiState.companionDrawerOpen) {
+        if (cue != null && uiState.subtitleDisplayEnabled && !uiState.companionDrawerOpen) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -649,7 +660,7 @@ fun PlayerScreen(
                         )
                     }
 
-                    // Quick Seek + AI Subtitle & Ad Skip Row
+                    // Quick Seek + Ad Skip Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -670,22 +681,82 @@ fun PlayerScreen(
                             currentPosMs = target
                         })
                         TvaPillButton(
-                            text = if (uiState.translatingSubtitles) uiState.subtitleTranslationProgress else "AI 双语精翻字幕",
-                            leadingEmoji = "✨",
-                            onClick = { onTranslateSubtitles(currentPosMs) },
-                        )
-                        if (uiState.loadedSubtitles.isNotEmpty()) {
-                            TvaPillButton(
-                                text = if (uiState.bilingualSubtitleEnabled) "双语显示：开" else "双语显示：仅中文",
-                                onClick = onToggleBilingual,
-                            )
-                        }
-                        TvaPillButton(
                             text = if (uiState.adSkipEnabled) "跳过中插广告：开" else "跳过中插广告：关",
                             leadingEmoji = "⏭",
                             selected = uiState.adSkipEnabled,
                             onClick = onToggleAdSkip,
                         )
+                    }
+
+                    // Auto Subtitle Controls Row (Display toggle, Candidate Switcher, AI Bilingual Polish, Offset)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("字幕", style = MaterialTheme.typography.labelLarge, color = TvaColors.TvaAmberSoft)
+                        val displayLabel = when {
+                            uiState.searchingSubtitles -> "正在搜字幕…"
+                            uiState.subtitleDisplayEnabled -> {
+                                val src = uiState.subtitleSourceLabel.ifBlank { "已挂载" }
+                                "外挂字幕：开 · $src"
+                            }
+                            uiState.loadedSubtitles.isNotEmpty() -> {
+                                val cnt = uiState.subtitleCandidates.size.coerceAtLeast(1)
+                                "外挂字幕：关 (已备${cnt}份)"
+                            }
+                            else -> "自动搜字幕"
+                        }
+                        TvaPillButton(
+                            text = displayLabel,
+                            leadingEmoji = if (uiState.subtitleDisplayEnabled) "💬" else "👁",
+                            selected = uiState.subtitleDisplayEnabled,
+                            accent = uiState.subtitleDisplayEnabled,
+                            onClick = onToggleSubtitleDisplay,
+                        )
+                        if (uiState.subtitleCandidates.size > 1) {
+                            val curNum = (uiState.activeSubtitleIndex + 1).coerceAtLeast(1)
+                            TvaPillButton(
+                                text = "切字幕 ($curNum/${uiState.subtitleCandidates.size})",
+                                leadingEmoji = "🔄",
+                                onClick = onCycleSubtitle,
+                            )
+                        } else if (!uiState.searchingSubtitles && uiState.loadedSubtitles.isEmpty()) {
+                            TvaPillButton(
+                                text = "重新检索",
+                                leadingEmoji = "🔍",
+                                onClick = onSearchSubtitles,
+                            )
+                        }
+                        TvaPillButton(
+                            text = if (uiState.translatingSubtitles) uiState.subtitleTranslationProgress else "AI 双语精翻",
+                            leadingEmoji = "✨",
+                            onClick = { onTranslateSubtitles(currentPosMs) },
+                        )
+                        if (uiState.subtitleDisplayEnabled && uiState.loadedSubtitles.isNotEmpty()) {
+                            TvaPillButton(
+                                text = if (uiState.bilingualSubtitleEnabled) "双语" else "仅中文",
+                                onClick = onToggleBilingual,
+                            )
+                            val offsetTag = if (uiState.subtitleOffsetMs != 0L) {
+                                val sec = uiState.subtitleOffsetMs / 1000.0
+                                " (${if (uiState.subtitleOffsetMs > 0) "+" else ""}%.1fs)".format(sec)
+                            } else {
+                                ""
+                            }
+                            TvaPillButton(
+                                text = "提前0.5s$offsetTag",
+                                leadingEmoji = "⏱",
+                                onClick = { onAdjustSubtitleOffset(-500L) },
+                            )
+                            TvaPillButton(
+                                text = "延后0.5s",
+                                leadingEmoji = "⏱",
+                                onClick = { onAdjustSubtitleOffset(500L) },
+                            )
+                        }
                     }
 
                     // Playback Speed

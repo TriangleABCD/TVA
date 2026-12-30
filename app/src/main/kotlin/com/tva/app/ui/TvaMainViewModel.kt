@@ -16,6 +16,7 @@ import com.tva.core.model.LiveChannelEpg
 import com.tva.core.model.LiveChannelGroup
 import com.tva.core.model.LlmConfig
 import com.tva.core.model.QuickJsSpiderRecord
+import com.tva.core.model.RemoteSubtitleCandidate
 import com.tva.core.model.SiteConfig
 import com.tva.core.model.StatusPillMessage
 import com.tva.core.model.SubtitleCue
@@ -28,6 +29,7 @@ import com.tva.core.model.VodItem
 import com.tva.core.model.VodPlayGroup
 import com.tva.core.model.WatchHistoryItem
 import com.tva.engine.agent.AiMediaDiscoveryWorkflow
+import com.tva.engine.agent.AutoSubtitleSearchEngine
 import com.tva.engine.agent.LiveTvManager
 import com.tva.engine.agent.OpenAiCompatibleClient
 import com.tva.engine.agent.QuickJsSpiderSelfHealWorkflow
@@ -111,6 +113,12 @@ data class TvaUiState(
     val companionAsking: Boolean = false,
     val companionAnswer: CompanionQaAnswer? = null,
     val loadedSubtitles: List<SubtitleCue> = emptyList(),
+    val subtitleDisplayEnabled: Boolean = false,
+    val subtitleOffsetMs: Long = 0L,
+    val subtitleCandidates: List<RemoteSubtitleCandidate> = emptyList(),
+    val activeSubtitleIndex: Int = -1,
+    val searchingSubtitles: Boolean = false,
+    val subtitleSourceLabel: String = "",
     val bilingualSubtitleEnabled: Boolean = true,
     val translatingSubtitles: Boolean = false,
     val subtitleTranslationProgress: String = "",
@@ -143,6 +151,7 @@ class TvaMainViewModel @Inject constructor(
     private val mediaDiscoveryWorkflow: AiMediaDiscoveryWorkflow,
     private val companionWorkflow: SpoilerFreeCompanionWorkflow,
     private val subtitleAiEngine: SubtitleAiEngine,
+    private val autoSubtitleSearchEngine: AutoSubtitleSearchEngine,
     private val liveTvManager: LiveTvManager,
     private val spiderSelfHealWorkflow: QuickJsSpiderSelfHealWorkflow,
     val playerFactory: TvaPlayerFactory,
@@ -161,6 +170,7 @@ class TvaMainViewModel @Inject constructor(
     private var sceneRecJob: Job? = null
     private var companionJob: Job? = null
     private var subtitleJob: Job? = null
+    private var subtitleSearchJob: Job? = null
     private var liveJob: Job? = null
     private var epgJob: Job? = null
 
@@ -569,7 +579,146 @@ class TvaMainViewModel @Inject constructor(
         }
     }
 
-    // --- F4: AI Bilingual Subtitles & Mid-Roll Ad Detection ---
+    // --- F4: Auto Subtitle Search, AI Bilingual Subtitles & Mid-Roll Ad Detection ---
+
+    fun autoSearchSubtitlesForActivePlayback(
+        showOverlayOnLoad: Boolean = false,
+        autoTranslateAfter: Boolean = false,
+    ) {
+        val session = _uiState.value.activePlayback ?: return
+        val title = session.title.trim()
+        if (title.isBlank() || title.startsWith("演示视频")) return
+        val epName = session.currentEpisode?.name.orEmpty()
+
+        subtitleSearchJob?.cancel()
+        subtitleSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(searchingSubtitles = true) }
+            if (showOverlayOnLoad) {
+                showPill(icon = "🔍", text = "正在为《$title》自动检索公开字幕…")
+            }
+
+            val searchRes = autoSubtitleSearchEngine.searchSubtitles(
+                rawTitle = title,
+                episodeName = epName,
+                llmConfig = llmConfigStore.current(),
+            )
+
+            searchRes.fold(
+                onSuccess = { found ->
+                    _uiState.update { it.copy(subtitleCandidates = found.candidates) }
+                    // Try downloading top candidate (fall back to next candidate if first fails)
+                    var loadedIdx = -1
+                    var loadedCues: List<SubtitleCue> = emptyList()
+                    for (idx in found.candidates.indices.take(3)) {
+                        val cues = subtitleAiEngine.fetchSubtitleFromUrl(found.candidates[idx].url).getOrNull()
+                        if (!cues.isNullOrEmpty()) {
+                            loadedIdx = idx
+                            loadedCues = cues
+                            break
+                        }
+                    }
+
+                    if (loadedIdx >= 0 && loadedCues.isNotEmpty()) {
+                        val activeCand = found.candidates[loadedIdx]
+                        _uiState.update { state ->
+                            state.copy(
+                                searchingSubtitles = false,
+                                loadedSubtitles = loadedCues,
+                                activeSubtitleIndex = loadedIdx,
+                                subtitleSourceLabel = activeCand.langLabel,
+                                subtitleOffsetMs = 0L,
+                                subtitleDisplayEnabled = showOverlayOnLoad || state.subtitleDisplayEnabled,
+                                adSkipIntervals = emptyList(),
+                            )
+                        }
+                        launch { detectAdsForLoadedSubtitles(loadedCues) }
+                        if (autoTranslateAfter) {
+                            translateLoadedSubtitles(latestPlayerPositionMs)
+                        } else if (showOverlayOnLoad) {
+                            showPill(icon = "💬", text = "已挂载字幕：${activeCand.langLabel}（共 ${found.candidates.size} 份可切换）")
+                        } else {
+                            showPill(icon = "💬", text = "已后台备好 ${found.candidates.size} 份字幕（伴看/去广告就绪 · 菜单可开显示）")
+                        }
+                    } else {
+                        _uiState.update { it.copy(searchingSubtitles = false) }
+                        if (showOverlayOnLoad) {
+                            showPill(icon = "⚠", text = "找到字幕索引但下载失败，可稍后重试或用手机推送", isWarning = true)
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(searchingSubtitles = false) }
+                    if (showOverlayOnLoad) {
+                        showPill(icon = "⚠", text = err.message ?: "暂未匹配到公开字幕", isWarning = true)
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleSubtitleDisplay() {
+        val state = _uiState.value
+        if (!state.subtitleDisplayEnabled) {
+            if (state.loadedSubtitles.isNotEmpty()) {
+                _uiState.update { it.copy(subtitleDisplayEnabled = true) }
+                val label = state.subtitleSourceLabel.ifBlank { "外挂字幕" }
+                showPill(icon = "💬", text = "已开启外挂字幕（$label）")
+            } else {
+                _uiState.update { it.copy(subtitleDisplayEnabled = true) }
+                autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = true)
+            }
+        } else {
+            _uiState.update { it.copy(subtitleDisplayEnabled = false) }
+            showPill(icon = "👁", text = "已隐藏外挂字幕（后台仍供 AI 伴看使用）")
+        }
+    }
+
+    fun cycleNextSubtitleCandidate() {
+        val state = _uiState.value
+        val candidates = state.subtitleCandidates
+        if (candidates.isEmpty()) {
+            autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = true)
+            return
+        }
+        val nextIdx = (state.activeSubtitleIndex + 1) % candidates.size
+        val nextCand = candidates[nextIdx]
+
+        subtitleSearchJob?.cancel()
+        subtitleSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(searchingSubtitles = true) }
+            showPill(icon = "🔄", text = "正在切换字幕：${nextCand.langLabel}…")
+            val res = subtitleAiEngine.fetchSubtitleFromUrl(nextCand.url)
+            res.fold(
+                onSuccess = { cues ->
+                    _uiState.update {
+                        it.copy(
+                            searchingSubtitles = false,
+                            loadedSubtitles = cues,
+                            activeSubtitleIndex = nextIdx,
+                            subtitleSourceLabel = nextCand.langLabel,
+                            subtitleDisplayEnabled = true,
+                            subtitleOffsetMs = 0L,
+                            adSkipIntervals = emptyList(),
+                        )
+                    }
+                    launch { detectAdsForLoadedSubtitles(cues) }
+                    showPill(icon = "💬", text = "已切换字幕：${nextCand.langLabel} (${nextIdx + 1}/${candidates.size})")
+                },
+                onFailure = {
+                    _uiState.update { it.copy(searchingSubtitles = false, activeSubtitleIndex = nextIdx) }
+                    showPill(icon = "⚠", text = "${nextCand.langLabel} 下载失败，再按一次切换下一份", isWarning = true)
+                },
+            )
+        }
+    }
+
+    fun adjustSubtitleOffset(deltaMs: Long) {
+        val next = (_uiState.value.subtitleOffsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+        _uiState.update { it.copy(subtitleOffsetMs = next, subtitleDisplayEnabled = true) }
+        val sec = next / 1000.0
+        val sign = if (next > 0L) "+" else ""
+        showPill(icon = "⏱", text = "字幕时间轴偏移：${sign}%.1f 秒".format(sec))
+    }
 
     fun loadExternalSubtitle(urlOrSrt: String, autoTranslate: Boolean) {
         subtitleJob?.cancel()
@@ -588,7 +737,15 @@ class TvaMainViewModel @Inject constructor(
 
             cuesResult.fold(
                 onSuccess = { cues ->
-                    _uiState.update { it.copy(loadedSubtitles = cues, adSkipIntervals = emptyList()) }
+                    _uiState.update {
+                        it.copy(
+                            loadedSubtitles = cues,
+                            subtitleDisplayEnabled = true,
+                            subtitleSourceLabel = "手机推送",
+                            subtitleOffsetMs = 0L,
+                            adSkipIntervals = emptyList(),
+                        )
+                    }
                     showPill(icon = "💬", text = "已挂载字幕（共 ${cues.size} 条台词）")
                     launch { detectAdsForLoadedSubtitles(cues) }
                     if (autoTranslate) {
@@ -605,7 +762,7 @@ class TvaMainViewModel @Inject constructor(
     fun translateLoadedSubtitles(currentPositionMs: Long) {
         val cues = _uiState.value.loadedSubtitles
         if (cues.isEmpty()) {
-            showPill(icon = "💬", text = "请先在「手机助手 → 搜片/投屏」推送本片的外挂字幕链接", isWarning = true)
+            autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = true, autoTranslateAfter = true)
             return
         }
         val session = _uiState.value.activePlayback ?: return
@@ -615,6 +772,7 @@ class TvaMainViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     translatingSubtitles = true,
+                    subtitleDisplayEnabled = true,
                     bilingualSubtitleEnabled = true,
                     subtitleTranslationProgress = "AI 双语精翻启动中…",
                 )
@@ -796,11 +954,18 @@ class TvaMainViewModel @Inject constructor(
                 companionDrawerOpen = false,
                 companionAnswer = null,
                 loadedSubtitles = emptyList(),
+                subtitleDisplayEnabled = false,
+                subtitleOffsetMs = 0L,
+                subtitleCandidates = emptyList(),
+                activeSubtitleIndex = -1,
+                subtitleSourceLabel = "",
                 adSkipIntervals = emptyList(),
                 subtitleTranslationProgress = "",
             )
         }
         _navEvents.tryEmit("player")
+        // Silently fetch & mount best public subtitle in background (display stays OFF to avoid doubling hardcoded subs)
+        autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = false)
     }
 
     fun openDirectStreamPlayback(title: String, streamUrl: String) {
@@ -818,27 +983,45 @@ class TvaMainViewModel @Inject constructor(
                 companionDrawerOpen = false,
                 companionAnswer = null,
                 loadedSubtitles = emptyList(),
+                subtitleDisplayEnabled = false,
+                subtitleOffsetMs = 0L,
+                subtitleCandidates = emptyList(),
+                activeSubtitleIndex = -1,
+                subtitleSourceLabel = "",
                 adSkipIntervals = emptyList(),
                 subtitleTranslationProgress = "",
             )
         }
         _navEvents.tryEmit("player")
+        autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = false)
     }
 
     fun switchPlaybackEpisode(groupIndex: Int, episodeIndex: Int, keepPositionMs: Long = 0L) {
+        val prevEpisodeIdx = _uiState.value.activePlayback?.episodeIndex ?: -1
+        var episodeChanged = false
         _uiState.update { state ->
             val current = state.activePlayback ?: return@update state
             val safeGroup = groupIndex.coerceIn(0, (current.playGroups.size - 1).coerceAtLeast(0))
             val episodes = current.playGroups.getOrNull(safeGroup)?.episodes.orEmpty()
             if (episodes.isEmpty()) return@update state
             val safeEp = episodeIndex.coerceIn(0, episodes.lastIndex)
+            episodeChanged = safeEp != prevEpisodeIdx
             state.copy(
                 activePlayback = current.copy(
                     groupIndex = safeGroup,
                     episodeIndex = safeEp,
                     resumePositionMs = keepPositionMs,
                 ),
+                loadedSubtitles = if (episodeChanged) emptyList() else state.loadedSubtitles,
+                subtitleCandidates = if (episodeChanged) emptyList() else state.subtitleCandidates,
+                activeSubtitleIndex = if (episodeChanged) -1 else state.activeSubtitleIndex,
+                subtitleSourceLabel = if (episodeChanged) "" else state.subtitleSourceLabel,
+                subtitleOffsetMs = if (episodeChanged) 0L else state.subtitleOffsetMs,
+                adSkipIntervals = if (episodeChanged) emptyList() else state.adSkipIntervals,
             )
+        }
+        if (episodeChanged) {
+            autoSearchSubtitlesForActivePlayback(showOverlayOnLoad = _uiState.value.subtitleDisplayEnabled)
         }
     }
 

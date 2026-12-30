@@ -31,3 +31,21 @@ data class AdSkipInterval(
     val endMs: Long,
     val reason: String = "中插广告",
 )
+
+@Serializable
+data class RemoteSubtitleCandidate(
+    val id: String,
+    val url: String,
+    val langCode: String,
+    val langLabel: String,
+    val sourceLabel: String = "OpenSubtitles",
+)
+
+@Serializable
+data class AutoSubtitleSearchResult(
+    val imdbId: String,
+    val resolvedTitle: String,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val candidates: List<RemoteSubtitleCandidate> = emptyList(),
+)
