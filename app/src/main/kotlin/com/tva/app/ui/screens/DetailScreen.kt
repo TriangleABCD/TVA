@@ -1,5 +1,6 @@
 package com.tva.app.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -26,21 +27,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tva.app.ui.TvaUiState
 import com.tva.core.designsystem.components.TvaBadge
+import com.tva.core.designsystem.components.TvaFocusCard
 import com.tva.core.designsystem.components.TvaPillButton
 import com.tva.core.designsystem.theme.TvaColors
 import com.tva.core.model.VodDetail
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DetailScreen(
@@ -48,12 +54,14 @@ fun DetailScreen(
     onPlayEpisode: (detail: VodDetail, groupIndex: Int, episodeIndex: Int) -> Unit,
 ) {
     val playButtonFocus = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TvaColors.BackgroundDeep)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 48.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
@@ -94,6 +102,8 @@ fun DetailScreen(
                 val detail = uiState.currentDetail
                 var selectedGroupIdx by remember(detail.id) { mutableIntStateOf(0) }
                 var showPruned by remember(detail.id) { mutableStateOf(false) }
+                var synopsisExpanded by remember(detail.id) { mutableStateOf(false) }
+                var hasSynopsisOverflow by remember(detail.id) { mutableStateOf(false) }
 
                 val cleanGroups = detail.playGroups.filter { !it.pruned }
                 val prunedCount = detail.playGroups.size - cleanGroups.size
@@ -101,6 +111,11 @@ fun DetailScreen(
                 val safeGroupIdx = selectedGroupIdx.coerceIn(0, (visibleGroups.size - 1).coerceAtLeast(0))
                 val activeGroup = visibleGroups.getOrNull(safeGroupIdx)
                 val realGroupIdx = activeGroup?.let { detail.playGroups.indexOf(it).coerceAtLeast(0) } ?: 0
+
+                // Always start cleanly at the top so poster, title and synopsis are never clipped on entry
+                LaunchedEffect(detail.id) {
+                    scrollState.scrollTo(0)
+                }
 
                 // Top Hero Metadata Row
                 Row(
@@ -150,13 +165,55 @@ fun DetailScreen(
                                 maxLines = 2,
                             )
                         }
-                        if (detail.synopsis.isNotBlank()) {
-                            Text(
-                                text = detail.synopsis,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = TvaColors.TextPrimary.copy(alpha = 0.9f),
-                                maxLines = 4,
-                            )
+                        val synopsisText = detail.synopsis.trim().ifBlank { "暂无剧情简介" }
+                        TvaFocusCard(
+                            onClick = {
+                                if (hasSynopsisOverflow || synopsisExpanded) {
+                                    synopsisExpanded = !synopsisExpanded
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            containerColor = TvaColors.SurfaceCard.copy(alpha = 0.55f),
+                            focusedScale = 1.015f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize()
+                                .onFocusChanged { state ->
+                                    if (state.isFocused || state.hasFocus) {
+                                        coroutineScope.launch { scrollState.animateScrollTo(0) }
+                                    }
+                                },
+                        ) { focused ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = synopsisText,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TvaColors.TextPrimary.copy(alpha = if (focused) 0.98f else 0.88f),
+                                    maxLines = if (synopsisExpanded) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { result ->
+                                        if (!synopsisExpanded) {
+                                            hasSynopsisOverflow = result.hasVisualOverflow
+                                        }
+                                    },
+                                )
+                                if (hasSynopsisOverflow || synopsisExpanded) {
+                                    Text(
+                                        text = if (synopsisExpanded) {
+                                            "▲ 按确定键收起简介"
+                                        } else {
+                                            "▼ 简介较长 · 按确定键展开全文"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (focused) TvaColors.TvaAmberSoft else TvaColors.TextSecondary,
+                                    )
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         if (activeGroup != null && activeGroup.episodes.isNotEmpty()) {
@@ -164,13 +221,20 @@ fun DetailScreen(
                                 runCatching { playButtonFocus.requestFocus() }
                                 delay(150L)
                                 runCatching { playButtonFocus.requestFocus() }
+                                scrollState.scrollTo(0)
                             }
                             TvaPillButton(
                                 text = "立即播放 · ${activeGroup.episodes.first().name}",
                                 leadingEmoji = "▶",
                                 accent = true,
                                 onClick = { onPlayEpisode(detail, realGroupIdx, 0) },
-                                modifier = Modifier.focusRequester(playButtonFocus),
+                                modifier = Modifier
+                                    .focusRequester(playButtonFocus)
+                                    .onFocusChanged { state ->
+                                        if ((state.isFocused || state.hasFocus) && !synopsisExpanded) {
+                                            coroutineScope.launch { scrollState.animateScrollTo(0) }
+                                        }
+                                    },
                             )
                         }
                     }
