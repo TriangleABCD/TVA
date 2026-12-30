@@ -1,6 +1,7 @@
 package com.tva.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -21,14 +22,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -39,8 +45,11 @@ import com.tva.app.ui.TvaMainViewModel
 import com.tva.app.ui.TvaUiState
 import com.tva.app.ui.components.TvaPosterCard
 import com.tva.core.designsystem.components.TvaBadge
+import com.tva.core.designsystem.components.TvaCompactIconButton
+import com.tva.core.designsystem.components.TvaFeatureTileCard
 import com.tva.core.designsystem.components.TvaPillButton
 import com.tva.core.designsystem.theme.TvaColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -54,6 +63,7 @@ fun HomeScreen(
     onOpenVodDetail: (siteKey: String, vodId: String) -> Unit,
     onOpenLiveTv: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenTimelineHealth: () -> Unit,
     onOpenTemPadSettings: () -> Unit,
     onPlayDemo: (title: String, url: String) -> Unit,
@@ -61,9 +71,23 @@ fun HomeScreen(
     onExitApp: () -> Unit,
 ) {
     var lastBackPressedAt by remember { mutableLongStateOf(0L) }
+    var showAiSceneBar by remember { mutableStateOf(false) }
+    val primaryFeatureFocus = remember { FocusRequester() }
+    val firstSceneFocus = remember { FocusRequester() }
 
-    // TV standard double-Back to exit so users don't leave the app accidentally
+    // Land initial TV focus directly on the primary large-icon feature dock (NOT top settings)
+    LaunchedEffect(Unit) {
+        runCatching { primaryFeatureFocus.requestFocus() }
+        delay(120L)
+        runCatching { primaryFeatureFocus.requestFocus() }
+    }
+
+    // Back key: collapse expanded AI scene bar first; otherwise double-Back to exit
     BackHandler {
+        if (showAiSceneBar && uiState.activeSceneRecs == null) {
+            showAiSceneBar = false
+            return@BackHandler
+        }
         val now = System.currentTimeMillis()
         if (now - lastBackPressedAt <= 2_200L) {
             onExitApp()
@@ -86,10 +110,10 @@ fun HomeScreen(
                 }
             }
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 48.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+            .padding(horizontal = 48.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Top Bar
+        // Top Utility Bar: Brand on left, compact low-frequency Settings/System icons on right
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -97,49 +121,116 @@ fun HomeScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "TVA",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = TvaColors.TvaAmber,
                 )
-                Column {
-                    Text(
-                        text = "智能电视影视",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TvaColors.TextPrimary,
-                    )
-                    Text(
-                        text = if (uiState.activeSites.isNotEmpty()) {
-                            "当前已有 ${uiState.activeSites.size} 个可用片源"
-                        } else {
-                            "自动找片源 · 省心看大片"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TvaColors.TextSecondary,
-                    )
+                val statusParts = buildList {
+                    if (uiState.activeSites.isNotEmpty()) add("${uiState.activeSites.size} 个影视片源")
+                    if (uiState.liveChannels.isNotEmpty()) add("${uiState.liveChannels.size} 个直播频道")
                 }
+                Text(
+                    text = if (statusParts.isNotEmpty()) {
+                        statusParts.joinToString(" · ")
+                    } else {
+                        "智能电视影视 · 自动找片源"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvaColors.TextSecondary,
+                )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvaPillButton(
-                    text = if (uiState.liveChannels.isNotEmpty()) "电视直播 (${uiState.liveChannels.size})" else "电视直播",
-                    leadingEmoji = "📺",
-                    onClick = onOpenLiveTv,
-                )
-                TvaPillButton(text = "搜片/AI找片", leadingEmoji = "🔍", onClick = onOpenSearch)
-                TvaPillButton(
-                    text = "片源管理 (${uiState.activeSites.size})",
-                    leadingEmoji = "📡",
+            // Compact top settings icons (low-frequency maintenance & configuration)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvaCompactIconButton(
+                    iconEmoji = "📡",
+                    label = "片源管理",
+                    badgeText = if (uiState.activeSites.isNotEmpty()) uiState.activeSites.size.toString() else null,
                     onClick = onOpenTimelineHealth,
                 )
-                TvaPillButton(text = "手机助手", leadingEmoji = "📱", onClick = onOpenTemPadSettings)
+                TvaCompactIconButton(
+                    iconEmoji = "📱",
+                    label = "手机与AI设置",
+                    badgeText = if (uiState.llmConfig.isConfigured) "已配" else null,
+                    onClick = onOpenTemPadSettings,
+                )
             }
         }
 
-        // L2 Zero-Typing AI Scene Recommendation Pills (when sources exist)
-        if (uiState.activeSites.isNotEmpty()) {
+        // Primary Hero Feature Dock: High-frequency TV viewing functions as Large Icon Cards
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            TvaFeatureTileCard(
+                iconEmoji = "📺",
+                title = "电视直播",
+                subtitle = if (uiState.liveChannels.isNotEmpty()) "上下键秒换台 · EPG 节目单" else "一键加载高清电视频道",
+                badgeText = if (uiState.liveChannels.isNotEmpty()) "${uiState.liveChannels.size}台" else "直连",
+                accentColor = Color(0xFF38BDF8),
+                onClick = onOpenLiveTv,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(primaryFeatureFocus),
+            )
+            TvaFeatureTileCard(
+                iconEmoji = "🔍",
+                title = "搜片 / AI找片",
+                subtitle = "片名快搜 · 忘名字凭剧情找",
+                badgeText = "智能",
+                accentColor = TvaColors.TvaAmber,
+                onClick = onOpenSearch,
+                modifier = Modifier.weight(1f),
+            )
+            TvaFeatureTileCard(
+                iconEmoji = "✨",
+                title = "AI 帮我挑片",
+                subtitle = "零打字场景推荐 · 实测可播",
+                badgeText = if (showAiSceneBar || uiState.activeSceneRecs != null) "已展开" else "不踩雷",
+                accentColor = TvaColors.TimelineGreen,
+                selected = showAiSceneBar || uiState.activeSceneRecs != null,
+                onClick = { showAiSceneBar = !showAiSceneBar },
+                modifier = Modifier.weight(1f),
+            )
+            if (uiState.activeSites.isEmpty() && uiState.watchHistory.isEmpty()) {
+                TvaFeatureTileCard(
+                    iconEmoji = "⚡",
+                    title = if (uiState.autoFindingSources) "正在找源…" else "一键找片源",
+                    subtitle = "免手动找链接 · 自动测速过滤",
+                    badgeText = "快速开始",
+                    accentColor = TvaColors.TvaAmber,
+                    onClick = onAutoFindSources,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                val latestWatch = uiState.watchHistory.firstOrNull()
+                TvaFeatureTileCard(
+                    iconEmoji = "🕒",
+                    title = "观看历史",
+                    subtitle = if (latestWatch != null) {
+                        "最近：${latestWatch.title} · ${latestWatch.episodeName.ifBlank { formatMinutes(latestWatch.positionMs) }}"
+                    } else {
+                        "看过的好剧都在这里一键续播"
+                    },
+                    badgeText = if (uiState.watchHistory.isNotEmpty()) "${uiState.watchHistory.size}部" else "续播",
+                    accentColor = Color(0xFFA78BFA),
+                    onClick = onOpenHistory,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // Expandable Zero-Typing AI Scene Recommendation Bar (keeps home clean until tapped)
+        AnimatedVisibility(visible = showAiSceneBar || uiState.loadingSceneRecs || uiState.activeSceneRecs != null) {
+            LaunchedEffect(showAiSceneBar) {
+                if (showAiSceneBar) {
+                    delay(60L)
+                    runCatching { firstSceneFocus.requestFocus() }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -153,12 +244,13 @@ fun HomeScreen(
                     Triple("🔥", "近期高分必看", "近三年口碑炸裂、悬疑或科幻题材的豆瓣高分电影和热播剧"),
                     Triple("👨‍👩‍👧", "适合全家看", "适合父母和孩子一起在客厅看、合家欢、无低俗和恐怖镜头的经典佳作"),
                 )
-                scenes.forEach { (emoji, label, prompt) ->
+                scenes.forEachIndexed { idx, (emoji, label, prompt) ->
                     TvaPillButton(
                         text = label,
                         leadingEmoji = emoji,
                         selected = uiState.activeSceneRecs?.sceneLabel == label,
                         onClick = { onSceneRecommend(label, prompt) },
+                        modifier = if (idx == 0) Modifier.focusRequester(firstSceneFocus) else Modifier,
                     )
                 }
             }
@@ -237,34 +329,6 @@ fun HomeScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Watch History Row ("继续观看")
-        if (uiState.watchHistory.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "继续观看",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TvaColors.TextPrimary,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    uiState.watchHistory.take(8).forEach { hist ->
-                        TvaPosterCard(
-                            title = hist.title,
-                            posterUrl = hist.posterUrl,
-                            topBadge = hist.episodeName.ifBlank { "续播" },
-                            subtitle = formatMinutes(hist.positionMs),
-                            onClick = { onOpenVodDetail(hist.siteKey, hist.vodId) },
-                            modifier = Modifier.width(160.dp),
-                        )
                     }
                 }
             }

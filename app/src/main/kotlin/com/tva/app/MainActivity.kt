@@ -25,6 +25,7 @@ import com.tva.app.ui.screens.PlayerScreen
 import com.tva.app.ui.screens.SearchScreen
 import com.tva.app.ui.screens.TemPadSettingsScreen
 import com.tva.app.ui.screens.TimelineHealthScreen
+import com.tva.app.ui.screens.WatchHistoryScreen
 import com.tva.core.designsystem.components.TvaStatusPill
 import com.tva.core.designsystem.theme.TvaTheme
 import com.tva.core.model.VodEpisode
@@ -66,11 +67,19 @@ class MainActivity : ComponentActivity() {
                                 onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
                                 onOpenLiveTv = { navController.navigate("live") },
                                 onOpenSearch = { navController.navigate("search") },
+                                onOpenHistory = { navController.navigate("history") },
                                 onOpenTimelineHealth = { navController.navigate("timeline") },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
                                 onPlayDemo = { title, url -> viewModel.openDirectStreamPlayback(title, url) },
                                 onShowPill = { icon, text -> viewModel.showPill(icon, text) },
                                 onExitApp = { finish() },
+                            )
+                        }
+                        composable("history") {
+                            WatchHistoryScreen(
+                                uiState = uiState,
+                                onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
+                                onClearHistory = { viewModel.clearWatchHistory() },
                             )
                         }
                         composable("live") {

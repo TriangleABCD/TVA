@@ -863,6 +863,13 @@ class TvaMainViewModel @Inject constructor(
         }
     }
 
+    fun clearWatchHistory() {
+        viewModelScope.launch {
+            timelineManager.clearWatchHistory()
+            showPill(icon = "🗑", text = "已清空全部观看历史")
+        }
+    }
+
     fun reAuditActiveTimeline() {
         viewModelScope.launch {
             _uiState.update { it.copy(auditingTimeline = true) }

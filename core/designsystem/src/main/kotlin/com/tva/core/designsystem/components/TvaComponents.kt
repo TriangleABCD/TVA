@@ -14,8 +14,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.Key
@@ -37,7 +43,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tva.core.designsystem.theme.TvaColors
 
 private fun Modifier.tvConfirmKey(onClick: () -> Unit): Modifier = onKeyEvent { event ->
@@ -214,5 +222,180 @@ fun TvaBadge(
             style = MaterialTheme.typography.labelMedium,
             color = color,
         )
+    }
+}
+
+/**
+ * Compact utility icon button intended for low-frequency settings/system actions
+ * in the top bar (e.g., Source Management, Phone Companion / AI Settings).
+ */
+@Composable
+fun TvaCompactIconButton(
+    iconEmoji: String,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeText: String? = null,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        label = "tva_compact_icon_scale",
+    )
+    val shape = RoundedCornerShape(999.dp)
+
+    Surface(
+        shape = shape,
+        color = if (isFocused) TvaColors.TvaAmberDim else TvaColors.SurfaceDark.copy(alpha = 0.85f),
+        border = BorderStroke(
+            width = if (isFocused) 2.dp else 1.dp,
+            color = if (isFocused) TvaColors.TvaAmber else TvaColors.BorderSubtle,
+        ),
+        modifier = modifier
+            .scale(scale)
+            .onFocusChanged { isFocused = it.isFocused }
+            .tvConfirmKey(onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = iconEmoji,
+                fontSize = 15.sp,
+                color = if (isFocused) TvaColors.TvaAmberSoft else TvaColors.TextPrimary,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isFocused) TvaColors.TvaAmberSoft else TvaColors.TextPrimary.copy(alpha = 0.85f),
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isFocused) TvaColors.TvaAmber else TvaColors.BorderSubtle)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isFocused) TvaColors.TextOnAmber else TvaColors.TextPrimary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Prominent large-icon feature tile card for high-frequency living-room actions
+ * on the TV home screen (Live TV, Search / AI Finder, AI Picks, Continue Watching).
+ */
+@Composable
+fun TvaFeatureTileCard(
+    iconEmoji: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    accentColor: Color = TvaColors.TvaAmber,
+    selected: Boolean = false,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1f,
+        label = "tva_feature_tile_scale",
+    )
+    val shape = RoundedCornerShape(18.dp)
+
+    Box(
+        modifier = modifier
+            .height(142.dp)
+            .scale(scale)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        if (isFocused || selected) accentColor.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.11f),
+                        TvaColors.SurfaceCard,
+                    ),
+                ),
+            )
+            .border(
+                width = if (isFocused) 2.5.dp else if (selected) 1.5.dp else 1.dp,
+                color = when {
+                    isFocused -> TvaColors.TvaAmber
+                    selected -> accentColor.copy(alpha = 0.75f)
+                    else -> TvaColors.BorderSubtle
+                },
+                shape = shape,
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .tvConfirmKey(onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(
+                            if (isFocused) accentColor.copy(alpha = 0.30f) else accentColor.copy(alpha = 0.16f),
+                        )
+                        .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = iconEmoji, fontSize = 25.sp, color = Color.White)
+                }
+
+                if (!badgeText.isNullOrBlank()) {
+                    TvaBadge(
+                        text = badgeText,
+                        color = if (isFocused) TvaColors.TextOnAmber else accentColor,
+                        bgColor = if (isFocused) accentColor else accentColor.copy(alpha = 0.16f),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (isFocused) TvaColors.TvaAmberSoft else TvaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

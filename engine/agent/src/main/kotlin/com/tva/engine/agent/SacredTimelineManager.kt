@@ -46,7 +46,7 @@ class SacredTimelineManager @Inject constructor(
             else sourceManager.filterSupportedVodSites(sourceManager.decodeStoredConfig(entity.configJson))
         }
 
-    fun observeWatchHistory(limit: Int = 20): Flow<List<WatchHistoryItem>> =
+    fun observeWatchHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> =
         watchHistoryDao.observeRecent(limit).map { list ->
             list.map {
                 WatchHistoryItem(
@@ -62,6 +62,10 @@ class SacredTimelineManager @Inject constructor(
                 )
             }
         }
+
+    suspend fun clearWatchHistory() {
+        watchHistoryDao.clearAll()
+    }
 
     suspend fun recordWatchProgress(
         siteKey: String,

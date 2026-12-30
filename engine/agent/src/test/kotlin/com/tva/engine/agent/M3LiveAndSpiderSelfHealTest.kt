@@ -317,5 +317,7 @@ class M3LiveAndSpiderSelfHealTest {
     private class DummyWatchHistoryDao : WatchHistoryDao {
         override fun observeRecent(limit: Int): Flow<List<WatchHistoryEntity>> = MutableStateFlow(emptyList())
         override suspend fun upsert(item: WatchHistoryEntity) = Unit
+        override suspend fun deleteByKey(mediaKey: String) = Unit
+        override suspend fun clearAll() = Unit
     }
 }
