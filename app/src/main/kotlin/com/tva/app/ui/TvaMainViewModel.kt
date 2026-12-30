@@ -30,10 +30,12 @@ import com.tva.core.model.VodPlayGroup
 import com.tva.core.model.WatchHistoryItem
 import com.tva.engine.agent.AiMediaDiscoveryWorkflow
 import com.tva.engine.agent.AutoSubtitleSearchEngine
+import com.tva.engine.agent.DeepSeekAsrClient
 import com.tva.engine.agent.LiveTvManager
 import com.tva.engine.agent.OpenAiCompatibleClient
 import com.tva.engine.agent.QuickJsSpiderSelfHealWorkflow
 import com.tva.engine.agent.SacredTimelineManager
+import com.tva.engine.agent.SearchSuggestClient
 import com.tva.engine.agent.SourceDiscoveryWorkflow
 import com.tva.engine.agent.SpoilerFreeCompanionWorkflow
 import com.tva.engine.agent.SubtitleAiEngine
@@ -42,7 +44,11 @@ import com.tva.engine.playback.SrtParser
 import com.tva.engine.playback.TvaPlayerFactory
 import com.tva.engine.tvbox.TvBoxSourceManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +58,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 data class ActivePlaybackSession(
@@ -63,6 +71,7 @@ data class ActivePlaybackSession(
     val groupIndex: Int = 0,
     val episodeIndex: Int = 0,
     val resumePositionMs: Long = 0L,
+    val isShortDrama: Boolean = false,
 ) {
     val currentGroup: VodPlayGroup?
         get() = playGroups.getOrNull(groupIndex)
@@ -98,11 +107,24 @@ data class TvaUiState(
     val watchHistory: List<WatchHistoryItem> = emptyList(),
     val loadingSceneRecs: Boolean = false,
     val activeSceneRecs: VerifiedRecommendationResult? = null,
-    // Search & M2 AI Fuzzy Search
+    // Search & M2 AI Fuzzy Search & v1.2 Voice/Initials
     val searchQuery: String = "",
     val searchResults: List<VodItem> = emptyList(),
     val searching: Boolean = false,
     val fuzzyResult: FuzzySearchResult? = null,
+    val searchSuggestions: List<String> = emptyList(),
+    val hotSearchKeywords: List<String> = SearchSuggestClient.FALLBACK_HOT_WORDS,
+    val transcribingVoice: Boolean = false,
+    val voiceStatusText: String = "",
+    val searchShortDramaOnly: Boolean = false,
+    // Short Drama Hub (v1.2)
+    val shortDramaItems: List<VodItem> = emptyList(),
+    val loadingShortDramas: Boolean = false,
+    val shortDramaPage: Int = 1,
+    val shortDramaSelectedTag: String = "全部热播",
+    val shortDramaError: String? = null,
+    val shortDramaSourceCount: Int = 0,
+    val openingFromShortDrama: Boolean = false,
     // Detail
     val currentDetail: VodDetail? = null,
     val loadingDetail: Boolean = false,
@@ -152,6 +174,8 @@ class TvaMainViewModel @Inject constructor(
     private val companionWorkflow: SpoilerFreeCompanionWorkflow,
     private val subtitleAiEngine: SubtitleAiEngine,
     private val autoSubtitleSearchEngine: AutoSubtitleSearchEngine,
+    private val deepSeekAsrClient: DeepSeekAsrClient,
+    private val searchSuggestClient: SearchSuggestClient,
     private val liveTvManager: LiveTvManager,
     private val spiderSelfHealWorkflow: QuickJsSpiderSelfHealWorkflow,
     val playerFactory: TvaPlayerFactory,
@@ -171,8 +195,13 @@ class TvaMainViewModel @Inject constructor(
     private var companionJob: Job? = null
     private var subtitleJob: Job? = null
     private var subtitleSearchJob: Job? = null
+    private var suggestJob: Job? = null
+    private var voiceJob: Job? = null
+    private var shortDramaJob: Job? = null
     private var liveJob: Job? = null
     private var epgJob: Job? = null
+
+    private val siteShortDramaCategoryCache = ConcurrentHashMap<String, List<VodCategory>>()
 
     @Volatile
     private var latestPlayerPositionMs: Long = 0L
@@ -283,6 +312,156 @@ class TvaMainViewModel @Inject constructor(
         viewModelScope.launch {
             spiderSelfHealWorkflow.observeSpiders().collect { spiders ->
                 _uiState.update { it.copy(quickJsSpiders = spiders) }
+            }
+        }
+        viewModelScope.launch {
+            val hot = searchSuggestClient.fetchHotKeywords()
+            if (hot.isNotEmpty()) {
+                _uiState.update { it.copy(hotSearchKeywords = hot) }
+            }
+        }
+    }
+
+    // --- v1.2: DeepSeek ASR Voice Search & Short Drama Hub ---
+
+    fun setSearchShortDramaOnly(shortOnly: Boolean) {
+        _uiState.update { it.copy(searchShortDramaOnly = shortOnly) }
+    }
+
+    fun transcribeVoiceWavAndSearch(wavBytes: ByteArray) {
+        voiceJob?.cancel()
+        voiceJob = viewModelScope.launch {
+            _uiState.update { it.copy(transcribingVoice = true, voiceStatusText = "正在通过 DeepSeek 语音识别…") }
+            val res = deepSeekAsrClient.transcribeWav(llmConfigStore.current(), wavBytes)
+            res.fold(
+                onSuccess = { text ->
+                    _uiState.update {
+                        it.copy(
+                            transcribingVoice = false,
+                            voiceStatusText = "识别到：「$text」",
+                            searchQuery = text,
+                        )
+                    }
+                    showPill(icon = "🎤", text = "语音识别：「$text」")
+                    // Long natural-language sentence -> AI plot fuzzy search; short title -> direct search!
+                    if (text.length >= 10 && !_uiState.value.searchShortDramaOnly) {
+                        performFuzzySearch(text)
+                    } else {
+                        performSearch(text)
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "语音识别失败"
+                    _uiState.update { it.copy(transcribingVoice = false, voiceStatusText = msg) }
+                    showPill(icon = "⚠", text = msg.take(40), isWarning = true)
+                },
+            )
+        }
+    }
+
+    fun loadShortDramas(tag: String = _uiState.value.shortDramaSelectedTag, appendNextPage: Boolean = false) {
+        val sites = _uiState.value.activeSites
+        if (sites.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    loadingShortDramas = false,
+                    shortDramaError = "当前还没有可用片源，请先到「片源管理」一键自动找片源",
+                )
+            }
+            return
+        }
+
+        val targetPage = if (appendNextPage) _uiState.value.shortDramaPage + 1 else 1
+        shortDramaJob?.cancel()
+        shortDramaJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    loadingShortDramas = true,
+                    shortDramaSelectedTag = tag,
+                    shortDramaPage = targetPage,
+                    shortDramaError = null,
+                    shortDramaItems = if (appendNextPage) it.shortDramaItems else emptyList(),
+                )
+            }
+
+            // 1. Discover which active sites expose native "短剧" categories (cached per site)
+            val discoveredTargets = coroutineScope {
+                sites.take(8).map { site ->
+                    async(Dispatchers.IO) {
+                        val cats = siteShortDramaCategoryCache[site.key] ?: run {
+                            val home = withTimeoutOrNull(5_000L) { sourceManager.fetchHome(site).getOrNull() }
+                            val found = home?.categories.orEmpty().filter { c ->
+                                c.typeName.contains("短剧") || c.typeName.contains("爽剧") || c.typeName.contains("微剧")
+                            }
+                            siteShortDramaCategoryCache[site.key] = found
+                            found
+                        }
+                        site to cats
+                    }
+                }.awaitAll().filter { it.second.isNotEmpty() }
+            }
+
+            _uiState.update { it.copy(shortDramaSourceCount = discoveredTargets.size) }
+
+            val fetchedItems: List<VodItem> = when {
+                tag == "全部热播" || tag == "AI短剧" -> {
+                    coroutineScope {
+                        discoveredTargets.take(5).map { (site, cats) ->
+                            async(Dispatchers.IO) {
+                                val chosenCat = if (tag == "AI短剧") {
+                                    cats.firstOrNull { it.typeName.contains("ai", ignoreCase = true) }
+                                } else {
+                                    cats.firstOrNull { !it.typeName.contains("ai", ignoreCase = true) } ?: cats.firstOrNull()
+                                } ?: return@async emptyList()
+                                withTimeoutOrNull(6_000L) {
+                                    sourceManager.fetchCategory(site, chosenCat.typeId, page = targetPage).getOrDefault(emptyList())
+                                }.orEmpty()
+                            }
+                        }.awaitAll().flatten()
+                    }
+                }
+
+                else -> {
+                    // Topic keyword search prioritized across short-drama sites
+                    val keyword = tag.replace("热播", "").trim()
+                    val shortSites = discoveredTargets.map { it.first }.ifEmpty { sites }
+                    val healthMap = _uiState.value.siteHealthReports.associateBy { it.siteKey }
+                    sourceManager.searchAcrossSites(shortSites, keyword, healthMap)
+                }
+            }
+
+            val rawCombined = if (appendNextPage) {
+                _uiState.value.shortDramaItems + fetchedItems
+            } else {
+                fetchedItems
+            }
+            val seenTitles = HashSet<String>()
+            val seenPosters = HashSet<String>()
+            val combined = rawCombined.filter { item ->
+                val normTitle = item.title
+                    .substringBefore("（")
+                    .substringBefore("(")
+                    .substringBefore("[")
+                    .substringBefore("【")
+                    .replace(Regex("[\\s·:：_-]+"), "")
+                    .lowercase()
+                    .take(8)
+                val normPoster = item.posterUrl.trim()
+                val titleOk = normTitle.isBlank() || seenTitles.add(normTitle)
+                val posterOk = normPoster.isBlank() || seenPosters.add(normPoster)
+                titleOk && posterOk
+            }
+
+            _uiState.update {
+                it.copy(
+                    loadingShortDramas = false,
+                    shortDramaItems = combined,
+                    shortDramaError = if (combined.isEmpty()) {
+                        if (discoveredTargets.isEmpty()) "当前片源中未发现独立短剧分类，可点「搜短剧」直接搜索" else "该标签下暂未找到短剧，换个标签试试"
+                    } else {
+                        null
+                    },
+                )
             }
         }
     }
@@ -888,6 +1067,19 @@ class TvaMainViewModel @Inject constructor(
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        suggestJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _uiState.update { it.copy(searchSuggestions = emptyList()) }
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            delay(180L)
+            val suggestions = searchSuggestClient.fetchSuggestions(trimmed)
+            if (_uiState.value.searchQuery.trim() == trimmed) {
+                _uiState.update { it.copy(searchSuggestions = suggestions) }
+            }
+        }
     }
 
     fun performSearch(query: String = _uiState.value.searchQuery) {
@@ -898,11 +1090,25 @@ class TvaMainViewModel @Inject constructor(
             showPill(icon = "⚠", text = "还没有片源，请先在首页点击「一键自动找片源」", isWarning = true)
             return
         }
+        val shortOnly = _uiState.value.searchShortDramaOnly
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(searchQuery = trimmed, searching = true, fuzzyResult = null, searchResults = emptyList()) }
             val healthMap = _uiState.value.siteHealthReports.associateBy { it.siteKey }
-            val results = sourceManager.searchAcrossSites(sites, trimmed, healthMap)
+            val rawResults = sourceManager.searchAcrossSites(sites, trimmed, healthMap)
+            val results = if (shortOnly) {
+                // Prioritize short-drama matches (remarks/title/genre hints), keeping all if filter yields 0
+                val filtered = rawResults.filter { item ->
+                    item.title.contains("短剧") ||
+                        item.remarks.contains("全集") ||
+                        item.remarks.contains("完结") ||
+                        item.remarks.contains("短剧") ||
+                        siteShortDramaCategoryCache[item.siteKey]?.isNotEmpty() == true
+                }
+                filtered.ifEmpty { rawResults }
+            } else {
+                rawResults
+            }
             _uiState.update { it.copy(searching = false, searchResults = results) }
             showPill(
                 icon = if (results.isNotEmpty()) "🔍" else "⚠",
@@ -912,12 +1118,13 @@ class TvaMainViewModel @Inject constructor(
         }
     }
 
-    fun openVodDetail(siteKey: String, vodId: String) {
+    fun openVodDetail(siteKey: String, vodId: String, fromShortDrama: Boolean = false) {
         val site = _uiState.value.activeSites.firstOrNull { it.key == siteKey }
         if (site == null) {
             showPill(icon = "⚠", text = "该片源已不在当前列表中", isWarning = true)
             return
         }
+        _uiState.update { it.copy(openingFromShortDrama = fromShortDrama) }
         _navEvents.tryEmit("detail")
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -936,8 +1143,13 @@ class TvaMainViewModel @Inject constructor(
         val saved = _uiState.value.watchHistory.firstOrNull {
             it.siteKey == detail.siteKey && it.vodId == detail.id
         }
-        val epName = detail.playGroups.getOrNull(groupIndex)?.episodes?.getOrNull(episodeIndex)?.name.orEmpty()
+        val group = detail.playGroups.getOrNull(groupIndex)
+        val epName = group?.episodes?.getOrNull(episodeIndex)?.name.orEmpty()
         val resumeMs = if (saved != null && saved.episodeName == epName) saved.positionMs else 0L
+        val isShortDrama = _uiState.value.openingFromShortDrama ||
+            detail.genre.contains("短剧") ||
+            detail.remarks.contains("短剧") ||
+            (group?.episodes?.size ?: 0) >= 35
 
         _uiState.update {
             it.copy(
@@ -950,6 +1162,7 @@ class TvaMainViewModel @Inject constructor(
                     groupIndex = groupIndex.coerceIn(0, (detail.playGroups.size - 1).coerceAtLeast(0)),
                     episodeIndex = episodeIndex.coerceAtLeast(0),
                     resumePositionMs = resumeMs,
+                    isShortDrama = isShortDrama,
                 ),
                 companionDrawerOpen = false,
                 companionAnswer = null,

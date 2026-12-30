@@ -62,6 +62,7 @@ fun HomeScreen(
     onSelectCategory: (String) -> Unit,
     onOpenVodDetail: (siteKey: String, vodId: String) -> Unit,
     onOpenLiveTv: () -> Unit,
+    onOpenShortDrama: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenTimelineHealth: () -> Unit,
@@ -160,15 +161,15 @@ fun HomeScreen(
             }
         }
 
-        // Primary Hero Feature Dock: High-frequency TV viewing functions as Large Icon Cards
+        // Primary Hero Feature Dock: 5 High-frequency TV viewing functions as Large Icon Cards
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TvaFeatureTileCard(
                 iconEmoji = "📺",
                 title = "电视直播",
-                subtitle = if (uiState.liveChannels.isNotEmpty()) "上下键秒换台 · EPG 节目单" else "一键加载高清电视频道",
+                subtitle = if (uiState.liveChannels.isNotEmpty()) "上下键换台 · 节目单" else "一键加载高清直播",
                 badgeText = if (uiState.liveChannels.isNotEmpty()) "${uiState.liveChannels.size}台" else "直连",
                 accentColor = Color(0xFF38BDF8),
                 onClick = onOpenLiveTv,
@@ -177,10 +178,19 @@ fun HomeScreen(
                     .focusRequester(primaryFeatureFocus),
             )
             TvaFeatureTileCard(
+                iconEmoji = "🔥",
+                title = "热门短剧",
+                subtitle = "竖屏爽剧 · ↑↓键刷剧",
+                badgeText = "全网热播",
+                accentColor = Color(0xFFFB7185),
+                onClick = onOpenShortDrama,
+                modifier = Modifier.weight(1f),
+            )
+            TvaFeatureTileCard(
                 iconEmoji = "🔍",
-                title = "搜片 / AI找片",
-                subtitle = "片名快搜 · 忘名字凭剧情找",
-                badgeText = "智能",
+                title = "搜片 / 语音",
+                subtitle = "首字母 · 语音搜片",
+                badgeText = "DeepSeek",
                 accentColor = TvaColors.TvaAmber,
                 onClick = onOpenSearch,
                 modifier = Modifier.weight(1f),
@@ -188,7 +198,7 @@ fun HomeScreen(
             TvaFeatureTileCard(
                 iconEmoji = "✨",
                 title = "AI 帮我挑片",
-                subtitle = "零打字场景推荐 · 实测可播",
+                subtitle = "AI 智能推荐 · 秒播",
                 badgeText = if (showAiSceneBar || uiState.activeSceneRecs != null) "已展开" else "不踩雷",
                 accentColor = TvaColors.TimelineGreen,
                 selected = showAiSceneBar || uiState.activeSceneRecs != null,
@@ -199,7 +209,7 @@ fun HomeScreen(
                 TvaFeatureTileCard(
                     iconEmoji = "⚡",
                     title = if (uiState.autoFindingSources) "正在找源…" else "一键找片源",
-                    subtitle = "免手动找链接 · 自动测速过滤",
+                    subtitle = "免手动找链接 · 自动测速",
                     badgeText = "快速开始",
                     accentColor = TvaColors.TvaAmber,
                     onClick = onAutoFindSources,
@@ -211,9 +221,9 @@ fun HomeScreen(
                     iconEmoji = "🕒",
                     title = "观看历史",
                     subtitle = if (latestWatch != null) {
-                        "最近：${latestWatch.title} · ${latestWatch.episodeName.ifBlank { formatMinutes(latestWatch.positionMs) }}"
+                        "最近：${latestWatch.title}"
                     } else {
-                        "看过的好剧都在这里一键续播"
+                        "看过的好剧一键续播"
                     },
                     badgeText = if (uiState.watchHistory.isNotEmpty()) "${uiState.watchHistory.size}部" else "续播",
                     accentColor = Color(0xFFA78BFA),

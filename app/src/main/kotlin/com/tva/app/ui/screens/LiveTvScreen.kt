@@ -233,7 +233,7 @@ fun LiveTvScreen(
                     }
                 },
             )
-            setMediaItem(playerFactory.buildMediaItem(streamUrl))
+            setMediaSource(playerFactory.buildMediaSource(streamUrl, streamHeaders))
             prepare()
             playWhenReady = true
         }

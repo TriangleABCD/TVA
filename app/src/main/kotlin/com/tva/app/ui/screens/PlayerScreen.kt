@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,18 +93,20 @@ fun PlayerScreen(
 
     var isBuffering by remember(streamUrl) { mutableStateOf(true) }
     var isPlaying by remember(streamUrl) { mutableStateOf(true) }
+    var hasRenderedFrame by remember(streamUrl) { mutableStateOf(false) }
+    var lastHealthyPlayedPosMs by remember(streamUrl) { mutableLongStateOf(0L) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
     var showOverlay by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1.0f) }
-    var currentPosMs by remember { mutableLongStateOf(session.resumePositionMs) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var currentPosMs by remember(streamUrl) { mutableLongStateOf(session.resumePositionMs) }
+    var durationMs by remember(streamUrl) { mutableLongStateOf(0L) }
     var activeCue by remember { mutableStateOf<SubtitleCue?>(null) }
 
-    // Mini HUD for seek / play-pause visual feedback
+    // Mini HUD + 350ms debounced seek so rapid D-pad taps never flood HLS discontinuity parsers
     var miniHudText by remember { mutableStateOf<String?>(null) }
     var miniHudVersion by remember { mutableLongStateOf(0L) }
     var pendingSeekTargetMs by remember(streamUrl) { mutableLongStateOf(-1L) }
-    var lastSeekAtMs by remember(streamUrl) { mutableLongStateOf(0L) }
+    var seekDebounceToken by remember(streamUrl) { mutableLongStateOf(0L) }
     var consumeNextConfirmKeyUp by remember { mutableStateOf(false) }
 
     // Explicit TV focus anchors so D-pad keys ALWAYS reach the active layer
@@ -134,8 +137,13 @@ fun PlayerScreen(
 
     fun tryAutoSwitchBackup(currentPositionMs: Long, reason: String): Boolean {
         val nextIdx = session.playGroups.indices.firstOrNull { idx ->
-            idx !in triedGroups && !session.playGroups[idx].pruned
-        } ?: session.playGroups.indices.firstOrNull { it !in triedGroups }
+            val group = session.playGroups[idx]
+            val epUrl = group.episodes.getOrNull(session.episodeIndex)?.url.orEmpty()
+            idx !in triedGroups && !group.pruned && isLikelyDirectStreamUrl(epUrl)
+        } ?: session.playGroups.indices.firstOrNull { idx ->
+            val epUrl = session.playGroups[idx].episodes.getOrNull(session.episodeIndex)?.url.orEmpty()
+            idx !in triedGroups && isLikelyDirectStreamUrl(epUrl)
+        }
         return if (nextIdx != null) {
             triedGroups += nextIdx
             val nextFlag = session.playGroups[nextIdx].flag
@@ -153,8 +161,9 @@ fun PlayerScreen(
                 object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
-                        if (playbackState == Player.STATE_READY && duration > 0L) {
-                            durationMs = duration
+                        if (playbackState == Player.STATE_READY) {
+                            playbackError = null
+                            if (duration > 0L) durationMs = duration
                         }
                         if (playbackState == Player.STATE_ENDED) {
                             val totalEps = session.currentGroup?.episodes?.size ?: 0
@@ -165,27 +174,60 @@ fun PlayerScreen(
                         }
                     }
 
+                    override fun onRenderedFirstFrame() {
+                        hasRenderedFrame = true
+                        isBuffering = false
+                        playbackError = null
+                    }
+
                     override fun onIsPlayingChanged(playing: Boolean) {
                         isPlaying = playing
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
                         isBuffering = false
-                        val switched = tryAutoSwitchBackup(currentPosition, "当前线路异常")
+                        val safePos = if (hasRenderedFrame) lastHealthyPlayedPosMs else 0L
+                        val switched = tryAutoSwitchBackup(safePos, "当前线路异常")
                         if (!switched) {
-                            playbackError = "播放失败 (${error.errorCodeName})：${error.localizedMessage ?: "请按上下键切换线路"}"
+                            playbackError = "播放异常 (${error.errorCodeName})：可点下方「重试」或「从头播放」"
                         }
                     }
                 },
             )
             if (streamUrl.isNotBlank()) {
-                setMediaItem(playerFactory.buildMediaItem(streamUrl))
+                val startPos = if (session.resumePositionMs > 3_000L) session.resumePositionMs else 0L
+                setMediaSource(playerFactory.buildMediaSource(streamUrl), startPos)
                 prepare()
-                if (session.resumePositionMs > 3_000L) {
-                    seekTo(session.resumePositionMs)
-                }
                 playWhenReady = true
             }
+        }
+    }
+
+    fun reloadPlayerAt(targetPositionMs: Long) {
+        if (streamUrl.isBlank()) return
+        playbackError = null
+        isBuffering = true
+        hasRenderedFrame = false
+        pendingSeekTargetMs = -1L
+        val safePos = targetPositionMs.coerceAtLeast(0L)
+        currentPosMs = safePos
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.setMediaSource(playerFactory.buildMediaSource(streamUrl), safePos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    // 550ms debounced seek executor: merges rapid D-pad Left/Right taps into a single clean seekTo()
+    LaunchedEffect(seekDebounceToken) {
+        if (seekDebounceToken > 0L && pendingSeekTargetMs >= 0L) {
+            val target = pendingSeekTargetMs
+            delay(550L)
+            exoPlayer.seekTo(target)
+            if (!exoPlayer.playWhenReady) {
+                exoPlayer.playWhenReady = true
+            }
+            pendingSeekTargetMs = -1L
         }
     }
 
@@ -224,7 +266,7 @@ fun PlayerScreen(
         showOverlay = false
     }
 
-    // 250ms playback ticker: position, subtitle sync, ad-skip, stall watchdog, periodic progress save
+    // 250ms playback ticker: position, subtitle sync, ad-skip, automatic soft-recovery watchdog, periodic progress save
     LaunchedEffect(
         exoPlayer,
         uiState.loadedSubtitles,
@@ -233,14 +275,23 @@ fun PlayerScreen(
         uiState.adSkipEnabled,
     ) {
         var bufferingTicks = 0
+        var softRecoveryDoneForStall = false
         var saveCounter = 0
         while (true) {
             delay(250L)
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.coerceAtLeast(0L)
-            currentPosMs = pos
+            if (pendingSeekTargetMs < 0L) {
+                currentPosMs = pos
+            }
             if (dur > 0L) durationMs = dur
             onReportPosition(pos)
+
+            // Record only genuinely playing, frame-rendered positions so a stuck seek never poisons watch history
+            if (exoPlayer.isPlaying && !isBuffering && hasRenderedFrame) {
+                lastHealthyPlayedPosMs = pos
+                softRecoveryDoneForStall = false
+            }
 
             activeCue = if (uiState.loadedSubtitles.isNotEmpty()) {
                 val syncedPos = (pos + uiState.subtitleOffsetMs).coerceAtLeast(0L)
@@ -263,11 +314,23 @@ fun PlayerScreen(
                 }
             }
 
-            if (isBuffering && playbackError == null && exoPlayer.playWhenReady) {
+            if (isBuffering && playbackError == null && exoPlayer.playWhenReady && pendingSeekTargetMs < 0L) {
                 bufferingTicks++
-                if (bufferingTicks >= 48) {
+                if (bufferingTicks == 24 && !softRecoveryDoneForStall) {
+                    // Auto soft-recovery after 6s stuck buffering (rebuilds HLS MediaSource & MediaCodec, nudges +3s off bad discontinuity)
+                    softRecoveryDoneForStall = true
+                    val maxSafe = if (dur > 4_000L) dur - 2_000L else (pos + 3_000L)
+                    val nudgedTarget = (pos + 3_000L).coerceAtMost(maxSafe).coerceAtLeast(0L)
+                    onShowPill("🔄", "检测到缓冲停滞，正在自动重建播放管道…")
+                    reloadPlayerAt(nudgedTarget)
+                } else if (bufferingTicks >= 56) {
                     bufferingTicks = 0
-                    tryAutoSwitchBackup(pos, "当前线路持续卡顿")
+                    val safePos = if (hasRenderedFrame) lastHealthyPlayedPosMs else 0L
+                    val switched = tryAutoSwitchBackup(safePos, "当前线路持续缓冲超时")
+                    if (!switched) {
+                        isBuffering = false
+                        playbackError = "缓冲超时（该分片异常或网络波动），可重试或从头播放"
+                    }
                 }
             } else {
                 bufferingTicks = 0
@@ -276,8 +339,8 @@ fun PlayerScreen(
             saveCounter++
             if (saveCounter >= 40) {
                 saveCounter = 0
-                if (dur > 0L) {
-                    onSaveProgress(pos, dur)
+                if (dur > 0L && hasRenderedFrame && lastHealthyPlayedPosMs > 0L) {
+                    onSaveProgress(lastHealthyPlayedPosMs, dur)
                 }
             }
         }
@@ -285,27 +348,26 @@ fun PlayerScreen(
 
     DisposableEffect(exoPlayer) {
         onDispose {
-            if (exoPlayer.duration > 0L) {
-                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration)
+            // Never save a stuck/unrendered seek target into watch history
+            if (exoPlayer.duration > 0L && hasRenderedFrame && lastHealthyPlayedPosMs > 0L) {
+                onSaveProgress(lastHealthyPlayedPosMs, exoPlayer.duration)
             }
             exoPlayer.release()
         }
     }
 
     fun seekByDelta(deltaMs: Long) {
-        val now = System.currentTimeMillis()
-        val basePos = if (pendingSeekTargetMs >= 0L && now - lastSeekAtMs < 1_200L) {
+        val basePos = if (pendingSeekTargetMs >= 0L) {
             pendingSeekTargetMs
         } else {
             exoPlayer.currentPosition.coerceAtLeast(0L)
         }
         val knownDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs.takeIf { it > 0L }
         val rawTarget = (basePos + deltaMs).coerceAtLeast(0L)
-        val target = if (knownDur != null) rawTarget.coerceAtMost(knownDur) else rawTarget
+        val target = if (knownDur != null) rawTarget.coerceAtMost((knownDur - 2_000L).coerceAtLeast(0L)) else rawTarget
         pendingSeekTargetMs = target
-        lastSeekAtMs = now
-        exoPlayer.seekTo(target)
         currentPosMs = target
+        seekDebounceToken = System.currentTimeMillis()
         val durSuffix = if (knownDur != null && knownDur > 0L) " / ${formatPlayerTime(knownDur)}" else ""
         val secLabel = kotlin.math.abs(deltaMs / 1000L)
         val prefix = if (deltaMs >= 0L) "⏩ 快进 ${secLabel} 秒" else "⏪ 快退 ${secLabel} 秒"
@@ -358,8 +420,42 @@ fun PlayerScreen(
                 }
 
                 when (event.key) {
-                    Key.Menu, Key.DirectionDown, Key.DirectionUp -> {
+                    Key.Menu -> {
                         showOverlay = true
+                        true
+                    }
+
+                    Key.DirectionUp -> {
+                        val totalEps = session.currentGroup?.episodes?.size ?: 0
+                        if (session.isShortDrama && totalEps > 1) {
+                            if (session.episodeIndex > 0) {
+                                val targetEp = session.episodeIndex - 1
+                                val name = session.currentGroup?.episodes?.getOrNull(targetEp)?.name.orEmpty()
+                                onShowPill("⏮", "上一集 · $name")
+                                onSwitchEpisode(session.groupIndex, targetEp, 0L)
+                            } else {
+                                triggerMiniHud("已经是第 1 集 · 按 ↓ 刷下一集 · 按确定打开菜单")
+                            }
+                        } else {
+                            showOverlay = true
+                        }
+                        true
+                    }
+
+                    Key.DirectionDown -> {
+                        val totalEps = session.currentGroup?.episodes?.size ?: 0
+                        if (session.isShortDrama && totalEps > 1) {
+                            if (session.episodeIndex + 1 < totalEps) {
+                                val targetEp = session.episodeIndex + 1
+                                val name = session.currentGroup?.episodes?.getOrNull(targetEp)?.name.orEmpty()
+                                onShowPill("⏭", "下一集 · $name")
+                                onSwitchEpisode(session.groupIndex, targetEp, 0L)
+                            } else {
+                                triggerMiniHud("已是最后一集 · 按确定打开选集菜单")
+                            }
+                        } else {
+                            showOverlay = true
+                        }
                         true
                     }
 
@@ -370,12 +466,12 @@ fun PlayerScreen(
                     }
 
                     Key.DirectionRight, Key.MediaFastForward -> {
-                        seekByDelta(15_000L)
+                        seekByDelta(if (session.isShortDrama) 10_000L else 15_000L)
                         true
                     }
 
                     Key.DirectionLeft, Key.MediaRewind -> {
-                        seekByDelta(-15_000L)
+                        seekByDelta(if (session.isShortDrama) -10_000L else -15_000L)
                         true
                     }
 
@@ -554,21 +650,29 @@ fun PlayerScreen(
                 Text(text = "⚠ $err", style = MaterialTheme.typography.titleMedium, color = TvaColors.PruneRed)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvaPillButton(
-                        text = "重试播放",
+                        text = "重试当前进度",
                         leadingEmoji = "🔄",
                         accent = true,
                         onClick = {
-                            playbackError = null
-                            isBuffering = true
-                            exoPlayer.prepare()
-                            exoPlayer.playWhenReady = true
+                            val retryPos = if (hasRenderedFrame) lastHealthyPlayedPosMs else currentPosMs
+                            reloadPlayerAt(retryPos)
                         },
                         modifier = Modifier.focusRequester(errorRetryFocusRequester),
+                    )
+                    TvaPillButton(
+                        text = "从头播放 (00:00)",
+                        leadingEmoji = "⏮",
+                        onClick = {
+                            lastHealthyPlayedPosMs = 0L
+                            if (durationMs > 0L) onSaveProgress(0L, durationMs)
+                            reloadPlayerAt(0L)
+                        },
                     )
                     if (session.playGroups.size > 1) {
                         TvaPillButton(text = "切换备用线路", leadingEmoji = "✨", onClick = {
                             val nextGroup = (session.groupIndex + 1) % session.playGroups.size
-                            onSwitchEpisode(nextGroup, session.episodeIndex, exoPlayer.currentPosition)
+                            val safePos = if (hasRenderedFrame) lastHealthyPlayedPosMs else 0L
+                            onSwitchEpisode(nextGroup, session.episodeIndex, safePos)
                         })
                     }
                 }
@@ -601,7 +705,11 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        TvaBadge(text = "正在播放", color = TvaColors.TvaAmberSoft, bgColor = TvaColors.TvaAmberDim)
+                        TvaBadge(
+                            text = if (session.isShortDrama) "短剧连播 · ↑↓切集" else "正在播放",
+                            color = TvaColors.TvaAmberSoft,
+                            bgColor = TvaColors.TvaAmberDim,
+                        )
                         Text(
                             text = "${session.title} ${if (episodeLabel.isNotBlank()) "· $episodeLabel" else ""} · ${formatPlayerTime(currentPosMs)} / ${formatPlayerTime(durationMs)}",
                             style = MaterialTheme.typography.titleMedium,
@@ -670,15 +778,10 @@ fun PlayerScreen(
                     ) {
                         Text("控制", style = MaterialTheme.typography.labelLarge, color = TvaColors.TvaAmberSoft)
                         TvaPillButton(text = "快退 30s", leadingEmoji = "⏪", onClick = {
-                            val target = (exoPlayer.currentPosition - 30_000L).coerceAtLeast(0L)
-                            exoPlayer.seekTo(target)
-                            currentPosMs = target
+                            seekByDelta(-30_000L)
                         })
                         TvaPillButton(text = "快进 30s", leadingEmoji = "⏩", onClick = {
-                            val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: (exoPlayer.currentPosition + 30_000L)
-                            val target = (exoPlayer.currentPosition + 30_000L).coerceAtMost(maxDur)
-                            exoPlayer.seekTo(target)
-                            currentPosMs = target
+                            seekByDelta(30_000L)
                         })
                         TvaPillButton(
                             text = if (uiState.adSkipEnabled) "跳过中插广告：开" else "跳过中插广告：关",
@@ -804,9 +907,37 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Episode Switcher
+                    // Episode Switcher (auto-segmented by 30 episodes for long series & short dramas!)
                     val episodes = session.currentGroup?.episodes.orEmpty()
                     if (episodes.size > 1) {
+                        val pageSize = 30
+                        val totalPages = (episodes.size + pageSize - 1) / pageSize
+                        var epPage by remember(session.groupIndex, session.episodeIndex) {
+                            mutableIntStateOf(session.episodeIndex / pageSize)
+                        }
+                        if (totalPages > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("分段", style = MaterialTheme.typography.labelLarge, color = TvaColors.TextSecondary)
+                                for (p in 0 until totalPages) {
+                                    val from = p * pageSize + 1
+                                    val to = ((p + 1) * pageSize).coerceAtMost(episodes.size)
+                                    TvaPillButton(
+                                        text = "$from-$to",
+                                        selected = p == epPage,
+                                        accent = p == epPage,
+                                        onClick = { epPage = p },
+                                    )
+                                }
+                            }
+                        }
+                        val pageStart = (epPage * pageSize).coerceIn(0, episodes.lastIndex)
+                        val pageEnd = (pageStart + pageSize).coerceAtMost(episodes.size)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -815,7 +946,8 @@ fun PlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text("选集", style = MaterialTheme.typography.labelLarge, color = TvaColors.TextSecondary)
-                            episodes.forEachIndexed { idx, ep ->
+                            for (idx in pageStart until pageEnd) {
+                                val ep = episodes[idx]
                                 TvaPillButton(
                                     text = ep.name,
                                     selected = idx == session.episodeIndex,
@@ -956,6 +1088,20 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+private fun isLikelyDirectStreamUrl(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+    if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mkv") ||
+        lower.contains(".flv") || lower.contains(".mpd") || lower.contains(".ts")
+    ) {
+        return true
+    }
+    if (lower.contains("/share/") || lower.endsWith(".html") || lower.endsWith(".htm")) {
+        return false
+    }
+    return true
 }
 
 private fun formatPlayerTime(ms: Long): String {

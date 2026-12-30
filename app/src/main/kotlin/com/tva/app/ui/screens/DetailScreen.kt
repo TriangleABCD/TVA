@@ -213,14 +213,40 @@ fun DetailScreen(
                     }
                 }
 
-                // Episode Grid (6 per row)
+                // Episode Grid (6 per row, auto-segmented by 30 episodes for long series & short dramas)
                 if (activeGroup != null) {
+                    val allEpisodes = activeGroup.episodes
+                    val pageSize = 30
+                    val totalPages = (allEpisodes.size + pageSize - 1) / pageSize
+                    var epPage by remember(detail.id, safeGroupIdx) { mutableIntStateOf(0) }
+
                     Text(
-                        text = "选集 (${activeGroup.episodes.size})",
+                        text = "选集 (${allEpisodes.size})",
                         style = MaterialTheme.typography.titleLarge,
                         color = TvaColors.TextPrimary,
                     )
-                    val epRows = activeGroup.episodes.withIndex().toList().chunked(6)
+                    if (totalPages > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (p in 0 until totalPages) {
+                                val from = p * pageSize + 1
+                                val to = ((p + 1) * pageSize).coerceAtMost(allEpisodes.size)
+                                TvaPillButton(
+                                    text = "$from-$to 集",
+                                    selected = p == epPage,
+                                    accent = p == epPage,
+                                    onClick = { epPage = p },
+                                )
+                            }
+                        }
+                    }
+                    val pageStart = (epPage * pageSize).coerceIn(0, (allEpisodes.size - 1).coerceAtLeast(0))
+                    val pageEnd = (pageStart + pageSize).coerceAtMost(allEpisodes.size)
+                    val epRows = (pageStart until pageEnd).map { idx -> IndexedValue(idx, allEpisodes[idx]) }.chunked(6)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         epRows.forEach { row ->
                             Row(

@@ -23,6 +23,7 @@ import com.tva.app.ui.screens.HomeScreen
 import com.tva.app.ui.screens.LiveTvScreen
 import com.tva.app.ui.screens.PlayerScreen
 import com.tva.app.ui.screens.SearchScreen
+import com.tva.app.ui.screens.ShortDramaScreen
 import com.tva.app.ui.screens.TemPadSettingsScreen
 import com.tva.app.ui.screens.TimelineHealthScreen
 import com.tva.app.ui.screens.WatchHistoryScreen
@@ -66,7 +67,11 @@ class MainActivity : ComponentActivity() {
                                 onSelectCategory = { viewModel.selectCategory(it) },
                                 onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
                                 onOpenLiveTv = { navController.navigate("live") },
-                                onOpenSearch = { navController.navigate("search") },
+                                onOpenShortDrama = { navController.navigate("short_drama") },
+                                onOpenSearch = {
+                                    viewModel.setSearchShortDramaOnly(false)
+                                    navController.navigate("search")
+                                },
                                 onOpenHistory = { navController.navigate("history") },
                                 onOpenTimelineHealth = { navController.navigate("timeline") },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
@@ -93,13 +98,32 @@ class MainActivity : ComponentActivity() {
                                 onShowPill = { icon, text -> viewModel.showPill(icon, text) },
                             )
                         }
+                        composable("short_drama") {
+                            ShortDramaScreen(
+                                uiState = uiState,
+                                onLoadTag = { tag -> viewModel.loadShortDramas(tag, appendNextPage = false) },
+                                onLoadMore = { viewModel.loadShortDramas(uiState.shortDramaSelectedTag, appendNextPage = true) },
+                                onOpenShortDramaSearch = {
+                                    viewModel.setSearchShortDramaOnly(true)
+                                    navController.navigate("search")
+                                },
+                                onOpenDetail = { siteKey, vodId ->
+                                    viewModel.openVodDetail(siteKey, vodId, fromShortDrama = true)
+                                },
+                            )
+                        }
                         composable("search") {
                             SearchScreen(
                                 uiState = uiState,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onSearch = { viewModel.performSearch(it) },
                                 onFuzzySearch = { viewModel.performFuzzySearch(it) },
-                                onOpenDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
+                                onToggleShortDramaOnly = { viewModel.setSearchShortDramaOnly(it) },
+                                onVoiceWavCaptured = { wav -> viewModel.transcribeVoiceWavAndSearch(wav) },
+                                onVoiceError = { msg -> viewModel.showPill("🎤", msg, isWarning = true) },
+                                onOpenDetail = { siteKey, vodId ->
+                                    viewModel.openVodDetail(siteKey, vodId, fromShortDrama = uiState.searchShortDramaOnly)
+                                },
                             )
                         }
                         composable("detail") {
