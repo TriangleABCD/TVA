@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
                         composable("home") {
                             HomeScreen(
                                 uiState = uiState,
+                                onAutoFindSources = { viewModel.autoFindSourcesFromDefaults() },
+                                onAiDiscoverSources = { viewModel.aiAutoDiscoverSources() },
                                 onSelectSite = { viewModel.selectSite(it) },
                                 onSelectCategory = { viewModel.selectCategory(it) },
                                 onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
@@ -63,7 +65,6 @@ class MainActivity : ComponentActivity() {
                                 onOpenTimelineHealth = { navController.navigate("timeline") },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
                                 onPlayDemo = { title, url -> viewModel.openDirectStreamPlayback(title, url) },
-                                onProbeDemo = { viewModel.probeDemoStream() },
                             )
                         }
                         composable("search") {
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
                         composable("timeline") {
                             TimelineHealthScreen(
                                 uiState = uiState,
+                                onAutoFindSources = { viewModel.autoFindSourcesFromDefaults() },
+                                onAiDiscoverSources = { viewModel.aiAutoDiscoverSources() },
                                 onReAudit = { viewModel.reAuditActiveTimeline() },
                                 onRollback = { viewModel.rollbackTimeline(it) },
                                 onOpenTemPad = { navController.navigate("tempad") },

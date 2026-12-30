@@ -17,8 +17,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Parses standard TVBox JSON configuration files (tolerating // line comments
- * and minor structural variations across community configs).
+ * Multi-format config parser supporting:
+ * 1. Standard TVBox JSON (`sites` + `lives`) with // and /* */ comment tolerance
+ * 2. MoonTV / LibreTV JSON (`api_site` map of Apple CMS endpoints)
+ * 3. TVBox Multi-Repo JSON (`urls` list of sub-config URLs)
  */
 @Singleton
 class TvBoxConfigParser @Inject constructor() {
@@ -30,14 +32,21 @@ class TvBoxConfigParser @Inject constructor() {
 
     fun parse(rawText: String): Result<TvBoxConfig> = runCatching {
         val cleaned = stripJsonComments(rawText).trim()
-        require(cleaned.startsWith("{")) { "Configuration is not a valid JSON object" }
+        require(cleaned.startsWith("{")) { "配置内容不是有效的 JSON 格式" }
         val root = json.parseToJsonElement(cleaned).jsonObject
 
-        val sites = root["sites"]
+        val tvboxSites = root["sites"]
             ?.takeIf { it is JsonArray }
             ?.jsonArray
             ?.mapNotNull { elem -> parseSite(elem as? JsonObject ?: return@mapNotNull null) }
             .orEmpty()
+
+        val moonTvSites = (root["api_site"] as? JsonObject)
+            ?.entries
+            ?.mapNotNull { (key, value) -> parseApiSiteEntry(key, value as? JsonObject ?: return@mapNotNull null) }
+            .orEmpty()
+
+        val mergedSites = (tvboxSites + moonTvSites).distinctBy { it.api.trimEnd('/') }
 
         val lives = root["lives"]
             ?.takeIf { it is JsonArray }
@@ -46,12 +55,32 @@ class TvBoxConfigParser @Inject constructor() {
             .orEmpty()
 
         TvBoxConfig(
-            sites = sites,
+            sites = mergedSites,
             lives = lives,
             spider = root["spider"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             wallpaper = root["wallpaper"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         )
     }
+
+    /**
+     * Extracts sub-repository URLs if the JSON is a TVBox multi-repo (`{"urls":[...]}`).
+     */
+    fun extractMultiRepoUrls(rawText: String): List<Pair<String, String>> = runCatching {
+        val cleaned = stripJsonComments(rawText).trim()
+        if (!cleaned.startsWith("{")) return emptyList()
+        val root = json.parseToJsonElement(cleaned).jsonObject
+        val urls = root["urls"] as? JsonArray ?: return emptyList()
+        urls.mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "子片源仓" }
+            if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+                name to url
+            } else {
+                null
+            }
+        }
+    }.getOrDefault(emptyList())
 
     private fun parseSite(obj: JsonObject): SiteConfig? {
         val key = obj["key"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -83,12 +112,26 @@ class TvBoxConfigParser @Inject constructor() {
         )
     }
 
+    private fun parseApiSiteEntry(key: String, obj: JsonObject): SiteConfig? {
+        val api = obj["api"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (api.isBlank()) return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { key }
+        return SiteConfig(
+            key = key,
+            name = name,
+            type = 1,
+            api = api,
+            searchable = true,
+            quickSearch = true,
+        )
+    }
+
     private fun parseLive(obj: JsonObject): LiveSourceConfig? {
         val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         if (url.isBlank()) return null
         return LiveSourceConfig(
-            name = name.ifBlank { "Live" },
+            name = name.ifBlank { "直播源" },
             url = url,
             epg = obj["epg"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         )
@@ -118,7 +161,6 @@ class TvBoxConfigParser @Inject constructor() {
                 out.append(c)
                 i++
             } else if (c == '/' && i + 1 < input.length && input[i + 1] == '/') {
-                // Skip until end of line
                 i += 2
                 while (i < input.length && input[i] != '\n') i++
             } else if (c == '/' && i + 1 < input.length && input[i + 1] == '*') {

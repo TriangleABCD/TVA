@@ -243,7 +243,7 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        TvaBadge(text = "TVA PLAYER", color = TvaColors.TvaAmberSoft, bgColor = TvaColors.TvaAmberDim)
+                        TvaBadge(text = "正在播放", color = TvaColors.TvaAmberSoft, bgColor = TvaColors.TvaAmberDim)
                         Text(
                             text = "${session.title} ${if (episodeLabel.isNotBlank()) "· $episodeLabel" else ""}",
                             style = MaterialTheme.typography.titleMedium,
@@ -303,7 +303,7 @@ fun PlayerScreen(
                                     accent = idx == session.groupIndex,
                                     onClick = {
                                         showOverlay = false
-                                        onShowPill("✨", "正在无缝切换至线路：${group.flag}")
+                                        onShowPill("✨", "正在切换至线路：${group.flag}")
                                         onSwitchEpisode(idx, session.episodeIndex, exoPlayer.currentPosition)
                                     },
                                 )

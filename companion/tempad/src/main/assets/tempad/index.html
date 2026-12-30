@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TVA TemPad · 时间平板控制台</title>
+  <title>TVA 手机助手</title>
   <style>
     :root {
       --bg: #0b0c10;
@@ -34,7 +34,7 @@
       padding-bottom: 12px;
       margin-bottom: 14px;
     }
-    .brand { font-size: 20px; font-weight: 700; color: var(--amber); letter-spacing: 1px; }
+    .brand { font-size: 20px; font-weight: 700; color: var(--amber); letter-spacing: 0.5px; }
     .sub { font-size: 12px; color: var(--muted); }
     .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
     .tab {
@@ -44,7 +44,7 @@
     .tab.active { border-color: var(--amber); color: var(--amber-soft); background: rgba(245,158,11,0.12); }
     .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
     .panel.active { display: block; }
-    h3 { margin: 14px 0 8px; font-size: 15px; color: var(--amber-soft); }
+    h3 { margin: 16px 0 8px; font-size: 15px; color: var(--amber-soft); }
     h3:first-child { margin-top: 0; }
     label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
     input, textarea {
@@ -79,87 +79,92 @@
 <body>
   <header>
     <div>
-      <div class="brand">TVA · TEMPAD</div>
-      <div class="sub">For All Timelines. Always Playable.</div>
+      <div class="brand">TVA 手机助手</div>
+      <div class="sub">自动找片源 · 省心看大片</div>
     </div>
     <span class="sub">已连接电视</span>
   </header>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('timeline', this)">🛰 时间线</button>
-    <button class="tab" onclick="switchTab('llm', this)">🔑 模型</button>
-    <button class="tab" onclick="switchTab('chat', this)">✨ 管家</button>
-    <button class="tab" onclick="switchTab('push', this)">📺 推播</button>
+    <button class="tab active" onclick="switchTab('timeline', this)">📡 片源</button>
+    <button class="tab" onclick="switchTab('llm', this)">🔑 AI设置</button>
+    <button class="tab" onclick="switchTab('chat', this)">✨ 问AI</button>
+    <button class="tab" onclick="switchTab('push', this)">📺 搜片/投屏</button>
   </div>
 
-  <!-- Tab 1: Sacred Timeline (Import, Probe, AI Discover, Rollback) -->
+  <!-- Tab 1: Sources -->
   <section id="panel-timeline" class="panel active">
-    <h3>导入影视源（支持 TVBox JSON 链接 / 单站 CMS 接口 / 直接粘贴 JSON）</h3>
-    <textarea id="timelineInput" rows="3" placeholder="粘贴 http(s)://...json 或 https://.../api.php/provide/vod/ 或完整 TVBox JSON"></textarea>
+    <h3>一键自动找片源（无需手动找链接）</h3>
     <div class="row">
-      <button class="btn btn-primary" onclick="importTimeline(true)">🔍 导入并实测探针体检</button>
-      <button class="btn btn-secondary" onclick="importTimeline(false)">⚡ 跳过体检快速导入</button>
+      <button class="btn btn-primary" onclick="autoFindSources()">🔍 自动找默认可用片源</button>
+      <button class="btn btn-secondary" onclick="auditTimeline()">🩺 检测当前片源</button>
     </div>
 
-    <h3>✨ AI 自动寻源（提供索引页/仓库链接或指令）</h3>
-    <input id="discoverPrompt" placeholder="例如：帮我从 https://... 找一个健康可用的 TVBox 源并测活提交" />
+    <h3>✨ AI 全网自动找新源（支持自己联网搜索）</h3>
+    <input id="discoverPrompt" placeholder="留空直接点下方按钮即可全网搜索，也可输入补充要求（如：优先4K美剧源）" />
     <div class="row">
-      <button class="btn btn-primary" onclick="discoverTimeline()">✨ 启动 AI 寻源体检</button>
-      <button class="btn btn-secondary" onclick="auditTimeline()">🩺 重测当前全部站点</button>
+      <button class="btn btn-primary" onclick="discoverTimeline()">✨ 启动 AI 全网搜新源</button>
+    </div>
+
+    <h3>手动粘贴片源链接（可选）</h3>
+    <textarea id="timelineInput" rows="2" placeholder="可选：粘贴 TVBox/MoonTV JSON 链接或单站 CMS 接口"></textarea>
+    <div class="row">
+      <button class="btn btn-secondary" onclick="importTimeline(true)">导入并检测播放</button>
+      <button class="btn btn-secondary" onclick="importTimeline(false)">快速导入</button>
     </div>
     <div id="timelineStatus" class="status"></div>
 
-    <h3>当前站点健康榜单</h3>
+    <h3>当前片源可用性列表</h3>
     <div id="healthList" class="sub">加载中…</div>
 
-    <h3>神圣时间线历史快照（支持一键回滚）</h3>
+    <h3>历史片源备份（随时一键恢复）</h3>
     <div id="snapshotList" class="sub">加载中…</div>
   </section>
 
   <!-- Tab 2: LLM Settings -->
   <section id="panel-llm" class="panel">
-    <label>OpenAI 兼容 API Base URL</label>
+    <label>AI 接口地址（兼容 DeepSeek / OpenAI / Gemini 等）</label>
     <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
-    <label>API Key（本机加密存储，仅直连你填的地址）</label>
+    <label>API 密钥（仅加密保存在本地电视，绝不上传第三方）</label>
     <input id="apiKey" type="password" placeholder="sk-..." />
-    <label>Fast 模型（搜片 / 伴看 / 字幕精翻）</label>
+    <label>日常模型（找源 / 搜片 / 问答 / 字幕）</label>
     <input id="fastModel" placeholder="deepseek-chat" />
-    <label>Smart 模型（可选 · 爬虫自愈）</label>
+    <label>高级模型（可选，留空同上）</label>
     <input id="smartModel" placeholder="deepseek-chat" />
     <div class="row">
-      <button class="btn btn-primary" onclick="saveLlm()">保存配置</button>
-      <button class="btn btn-secondary" onclick="testLlm()">⚡ 测试连通性</button>
+      <button class="btn btn-primary" onclick="saveLlm()">保存设置</button>
+      <button class="btn btn-secondary" onclick="testLlm()">⚡ 测试连接</button>
     </div>
     <div id="llmStatus" class="status"></div>
   </section>
 
-  <!-- Tab 3: TVA Agent Chat -->
+  <!-- Tab 3: AI Chat -->
   <section id="panel-chat" class="panel">
     <div id="chatBox" class="chat-box">
-      <div class="msg ai">你好，我是 TVA 时间管家。告诉我你想看什么类型的电影，或者只记得一点剧情也可以！</div>
+      <div class="msg ai">你好！我是 TVA 电视的 AI 助手。告诉我你想看什么类型的电影或电视剧，或者只记得一点剧情也可以！</div>
     </div>
-    <textarea id="chatInput" rows="2" placeholder="例如：推荐 3 部 90 分钟以内、高分不烧脑的科幻喜剧"></textarea>
+    <textarea id="chatInput" rows="2" placeholder="例如：推荐 3 部 90 分钟以内、适合全家人一起看的喜剧电影"></textarea>
     <div class="row">
-      <button class="btn btn-primary" onclick="sendChat()">发送给电视管家</button>
+      <button class="btn btn-primary" onclick="sendChat()">发送给 AI 助手</button>
     </div>
   </section>
 
   <!-- Tab 4: Push Search & Push Play -->
   <section id="panel-push" class="panel">
-    <h3>🔍 推送关键词到电视全站搜索</h3>
-    <input id="searchQuery" placeholder="输入片名，免去电视遥控器打字" />
+    <h3>🔍 手机发片名到电视直接搜索</h3>
+    <input id="searchQuery" placeholder="输入电影或电视剧名字，省得拿遥控器打字" />
     <div class="row">
-      <button class="btn btn-primary" onclick="pushSearch()">🔍 推送到电视搜索</button>
+      <button class="btn btn-primary" onclick="pushSearch()">🔍 发送到电视搜索</button>
     </div>
     <div id="searchStatus" class="status"></div>
 
-    <h3>📺 推送直链到电视全屏播放</h3>
+    <h3>📺 推送视频链接到电视全屏播放</h3>
     <label>影片标题</label>
-    <input id="pushTitle" value="TVA 测试流 (Big Buck Bunny HLS)" />
-    <label>直链地址 (m3u8 / mp4)</label>
+    <input id="pushTitle" value="演示视频 · Big Buck Bunny" />
+    <label>视频直链 (m3u8 / mp4)</label>
     <input id="pushUrl" value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" />
     <div class="row">
-      <button class="btn btn-primary" onclick="pushPlay()">📺 立即推送到电视播放</button>
+      <button class="btn btn-primary" onclick="pushPlay()">📺 立即在电视上播放</button>
     </div>
     <div id="pushStatus" class="status"></div>
   </section>
@@ -194,7 +199,7 @@
 
       const healthEl = document.getElementById('healthList');
       if (!data.healthReports || data.healthReports.length === 0) {
-        healthEl.innerHTML = '<div class="sub">尚未导入或体检任何影视源。请在上方导入链接或使用 AI 寻源。</div>';
+        healthEl.innerHTML = '<div class="sub">还没有配置片源，点击上方「🔍 自动找默认可用片源」即可自动获取。</div>';
       } else {
         healthEl.innerHTML = data.healthReports.map(r => {
           const score = Math.round(r.healthScore || 0);
@@ -208,32 +213,45 @@
 
       const snapEl = document.getElementById('snapshotList');
       if (!data.snapshots || data.snapshots.length === 0) {
-        snapEl.innerHTML = '<div class="sub">暂无历史快照</div>';
+        snapEl.innerHTML = '<div class="sub">暂无历史备份</div>';
       } else {
         snapEl.innerHTML = data.snapshots.map(s => {
           const badge = s.active
-            ? '<span class="badge badge-ok">当前生效</span>'
-            : `<button class="btn btn-secondary btn-sm" onclick="rollback(${s.versionId})">↩ 回滚</button>`;
+            ? '<span class="badge badge-ok">当前使用</span>'
+            : `<button class="btn btn-secondary btn-sm" onclick="rollback(${s.versionId})">↩ 恢复</button>`;
           return `<div class="list-item">
-            <div><strong>#${s.versionId} ${escapeHtml(s.label)}</strong><div class="sub">${s.activeSiteCount} 站点 · 均分 ${Math.round(s.avgHealthScore || 0)}</div></div>
+            <div><strong>#${s.versionId} ${escapeHtml(s.label)}</strong><div class="sub">${s.activeSiteCount} 个片源 · 均分 ${Math.round(s.avgHealthScore || 0)}</div></div>
             ${badge}
           </div>`;
         }).join('');
       }
     }
 
+    async function autoFindSources() {
+      showStatus('timelineStatus', true, '⏳ 正在从内置公开源库自动筛选并测试播放线路，请稍候（约 10 秒）…');
+      const res = await fetch('/api/timeline/autofind', { method: 'POST', body: '{}' });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        const s = data.summary;
+        showStatus('timelineStatus', true, `✅ 已自动为您找好 ${s.healthySites} 个可用片源（屏蔽 ${s.prunedSites} 个失效/广告源），电视首页已同步刷新！`);
+        loadTimeline();
+      } else {
+        showStatus('timelineStatus', false, '❌ 自动找源失败：' + (data.error || '请检查网络后重试，或点击「AI 全网搜新源」'));
+      }
+    }
+
     async function importTimeline(runProbe) {
       const input = document.getElementById('timelineInput').value.trim();
-      if (!input) return showStatus('timelineStatus', false, '请先粘贴源链接或 JSON 配置');
-      showStatus('timelineStatus', true, runProbe ? '⏳ 正在解析配置并对各站点执行真实起播探针，请稍候…' : '⏳ 正在快速导入配置…');
+      if (!input) return showStatus('timelineStatus', false, '请先粘贴片源链接或 JSON 内容');
+      showStatus('timelineStatus', true, runProbe ? '⏳ 正在检测各站点能否正常播放，请稍候…' : '⏳ 正在快速导入…');
       const res = await fetch('/api/timeline/import', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ input, label: runProbe ? 'TemPad 体检导入' : 'TemPad 快速导入', runProbe })
+        body: JSON.stringify({ input, label: runProbe ? '手动导入(已检测)' : '手动快速导入', runProbe })
       });
       const data = await res.json();
       if (data.ok && data.summary) {
         const s = data.summary;
-        showStatus('timelineStatus', true, `✅ 已提交神圣时间线快照 #${s.snapshotVersionId}\n可用站点：${s.healthySites}/${s.totalSites}（已剪枝 ${s.prunedSites} 站 · 均分 ${Math.round(s.avgHealthScore)}）`);
+        showStatus('timelineStatus', true, `✅ 导入成功（版本 #${s.snapshotVersionId}）\n可用片源：${s.healthySites}/${s.totalSites} 个（已过滤 ${s.prunedSites} 个）`);
         loadTimeline();
       } else {
         showStatus('timelineStatus', false, '❌ 导入失败：' + (data.error || '未知错误'));
@@ -241,22 +259,22 @@
     }
 
     async function auditTimeline() {
-      showStatus('timelineStatus', true, '⏳ 正在重新执行全站起播探针与剪枝…');
+      showStatus('timelineStatus', true, '⏳ 正在逐一检测当前片源是否可正常播放…');
       const res = await fetch('/api/timeline/audit', { method: 'POST', body: '{}' });
       const data = await res.json();
       if (data.ok && data.summary) {
         const s = data.summary;
-        showStatus('timelineStatus', true, `✅ 体检完成：${s.healthySites}/${s.totalSites} 健康，已剪枝 ${s.prunedSites} 站`);
+        showStatus('timelineStatus', true, `✅ 检测完成：${s.healthySites}/${s.totalSites} 个可用，屏蔽 ${s.prunedSites} 个失效源`);
         loadTimeline();
       } else {
-        showStatus('timelineStatus', false, '❌ 体检失败：' + (data.error || '未知错误'));
+        showStatus('timelineStatus', false, '❌ 检测失败：' + (data.error || '未知错误'));
       }
     }
 
     async function discoverTimeline() {
-      const instruction = document.getElementById('discoverPrompt').value.trim();
-      if (!instruction) return showStatus('timelineStatus', false, '请输入寻源指令或候选索引页 URL');
-      showStatus('timelineStatus', true, '✨ TVA 时间管家正在调用工具寻源并实测播放流…');
+      const instruction = document.getElementById('discoverPrompt').value.trim() ||
+        '请帮我联网搜索最新可用的 TVBox 或 MoonTV 影视片源，测试能正常播放后保存启用。';
+      showStatus('timelineStatus', true, '✨ AI 助手正在自己联网搜索片源并实测能否播放，请稍候…');
       const res = await fetch('/api/timeline/discover', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ instruction })
@@ -267,7 +285,7 @@
         showStatus('timelineStatus', true, (traceText ? traceText + '\n\n' : '') + data.answer);
         loadTimeline();
       } else {
-        showStatus('timelineStatus', false, '❌ 寻源失败：' + (data.error || '请检查 LLM 配置'));
+        showStatus('timelineStatus', false, '❌ AI 找源失败：' + (data.error || '请先在「AI设置」填写 API 密钥'));
       }
     }
 
@@ -278,10 +296,10 @@
       });
       const data = await res.json();
       if (data.ok) {
-        showStatus('timelineStatus', true, `↩ 已回滚至神圣时间线快照 #${versionId}`);
+        showStatus('timelineStatus', true, `↩ 已恢复历史片源版本 #${versionId}`);
         loadTimeline();
       } else {
-        showStatus('timelineStatus', false, '❌ 回滚失败：' + (data.error || '未知错误'));
+        showStatus('timelineStatus', false, '❌ 恢复失败：' + (data.error || '未知错误'));
       }
     }
 
@@ -296,12 +314,12 @@
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
       });
       const data = await res.json();
-      showStatus('llmStatus', true, '✅ 配置已保存到电视端 (' + (data.fastModel || '') + ')');
+      showStatus('llmStatus', true, '✅ 设置已保存到电视 (' + (data.fastModel || '') + ')');
       document.getElementById('apiKey').value = data.maskedApiKey || '';
     }
 
     async function testLlm() {
-      showStatus('llmStatus', true, '⏳ 正在向模型发送时间线自检请求…');
+      showStatus('llmStatus', true, '⏳ 正在测试 AI 模型连接…');
       const payload = {
         baseUrl: document.getElementById('baseUrl').value.trim(),
         apiKey: document.getElementById('apiKey').value.trim(),
@@ -312,8 +330,8 @@
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (data.ok) showStatus('llmStatus', true, '✨ 连通成功 (' + data.latencyMs + 'ms)\n模型回复：' + data.reply);
-      else showStatus('llmStatus', false, '❌ 连通失败 (' + data.latencyMs + 'ms)\n' + data.error);
+      if (data.ok) showStatus('llmStatus', true, '✅ 连接正常 (' + data.latencyMs + 'ms)\n模型回复：' + data.reply);
+      else showStatus('llmStatus', false, '❌ 连接失败 (' + data.latencyMs + 'ms)\n' + data.error);
     }
 
     async function sendChat() {
@@ -322,7 +340,7 @@
       if (!text) return;
       input.value = '';
       appendMsg('user', text);
-      const pending = appendMsg('ai', '⏳ 时间管家思考中…');
+      const pending = appendMsg('ai', '⏳ AI 助手思考中…');
       const res = await fetch('/api/agent/chat', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ prompt: text })
       });
@@ -347,7 +365,7 @@
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query })
       });
       const data = await res.json();
-      if (data.ok) showStatus('searchStatus', true, '🔍 已在电视端触发全站并发搜索：' + query);
+      if (data.ok) showStatus('searchStatus', true, '🔍 已在电视端开始搜索：' + query);
       else showStatus('searchStatus', false, '❌ 推送失败：' + (data.error || ''));
     }
 
@@ -360,7 +378,7 @@
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (data.ok) showStatus('pushStatus', true, '📺 已推送至电视端全屏播放！');
+      if (data.ok) showStatus('pushStatus', true, '📺 已推送到电视全屏播放！');
       else showStatus('pushStatus', false, '❌ 推送失败：' + (data.error || '未知错误'));
     }
 

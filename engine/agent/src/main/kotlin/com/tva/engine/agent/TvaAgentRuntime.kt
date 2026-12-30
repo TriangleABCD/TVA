@@ -26,7 +26,7 @@ class TvaAgentRuntime @Inject constructor(
         maxStepsOverride: Int? = null,
     ): Flow<AgentEvent> = flow {
         if (!config.isConfigured) {
-            emit(AgentEvent.Failed("请先通过手机 TemPad 或设置页配置 LLM API Key", recoverable = true))
+            emit(AgentEvent.Failed("请先通过「手机助手」扫码填写 AI 的 API Key", recoverable = true))
             return@flow
         }
 
@@ -41,7 +41,7 @@ class TvaAgentRuntime @Inject constructor(
         var totalCompletionTokens = 0
 
         for (step in 1..maxSteps) {
-            emit(AgentEvent.Thinking("时间管家思考中 ($step/$maxSteps)…"))
+            emit(AgentEvent.Thinking("AI 助手思考中 ($step/$maxSteps)…"))
 
             val turnResult = llmClient.chatCompletion(
                 config = config,

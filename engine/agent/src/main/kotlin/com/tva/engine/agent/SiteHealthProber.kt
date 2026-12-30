@@ -37,7 +37,6 @@ class SiteHealthProber @Inject constructor(
     suspend fun probeSite(site: SiteConfig): HealthReport {
         val now = System.currentTimeMillis()
 
-        // Fast-check if site name itself is obvious gambling/ad spam
         val nameCheck = pruner.evaluate(
             com.tva.core.model.StreamCandidate(
                 siteKey = site.key,
@@ -55,11 +54,11 @@ class SiteHealthProber @Inject constructor(
                 avgTtffMs = -1L,
                 healthScore = 0f,
                 checkedAtEpochMs = now,
-                note = "已剪枝：${nameCheck.pruneReason}",
+                note = "已屏蔽：${nameCheck.pruneReason}",
             )
         }
 
-        val homeResult = withTimeoutOrNull(7_000L) {
+        val homeResult = withTimeoutOrNull(5_500L) {
             sourceManager.fetchHome(site)
         } ?: return HealthReport(
             siteKey = site.key,
@@ -69,7 +68,7 @@ class SiteHealthProber @Inject constructor(
             avgTtffMs = -1L,
             healthScore = 0f,
             checkedAtEpochMs = now,
-            note = "接口响应超时",
+            note = "接口连接超时",
         )
 
         val home = homeResult.getOrElse { ex ->
@@ -81,7 +80,7 @@ class SiteHealthProber @Inject constructor(
                 avgTtffMs = -1L,
                 healthScore = 0f,
                 checkedAtEpochMs = now,
-                note = "接口异常: ${(ex.message ?: "未知错误").take(40)}",
+                note = "接口无法访问: ${(ex.message ?: "网络异常").take(36)}",
             )
         }
 
@@ -94,11 +93,10 @@ class SiteHealthProber @Inject constructor(
                 avgTtffMs = -1L,
                 healthScore = 10f,
                 checkedAtEpochMs = now,
-                note = "列表为空",
+                note = "片单列表为空",
             )
         }
 
-        // Sample up to 2 VOD items to verify real stream playback
         val samples = home.items.take(2)
         var probedStreams = 0
         var playableStreams = 0
@@ -107,13 +105,13 @@ class SiteHealthProber @Inject constructor(
         var cleanGroups = 0
 
         for (item in samples) {
-            val detail = withTimeoutOrNull(6_000L) {
+            val detail = withTimeoutOrNull(5_000L) {
                 sourceManager.fetchDetail(site, item.id).getOrNull()
             } ?: continue
 
             val bestGroup = detail.playGroups.firstOrNull { !it.pruned } ?: detail.playGroups.firstOrNull()
             val sampleEpisode = bestGroup?.episodes?.firstOrNull() ?: continue
-            if (bestGroup != null && !bestGroup.pruned) cleanGroups++
+            if (!bestGroup.pruned) cleanGroups++
 
             probedStreams++
             val probe = playbackProbe.probeL1(sampleEpisode.url, site.headers)
@@ -145,9 +143,9 @@ class SiteHealthProber @Inject constructor(
             ).coerceIn(0f, 100f)
 
         val note = when {
-            playableStreams > 0 -> "实测可播 · ${avgTtff}ms · ${home.items.size}条片源"
-            probedStreams > 0 -> "列表可达但播放流探测失败"
-            else -> "列表可达但未提取到直链"
+            playableStreams > 0 -> "实测可播 · 延迟 ${avgTtff}ms · ${home.items.size}部片源"
+            probedStreams > 0 -> "列表可打开，但视频流暂时无法播放"
+            else -> "列表可打开，未找到直连播放地址"
         }
 
         return HealthReport(
@@ -164,8 +162,8 @@ class SiteHealthProber @Inject constructor(
 
     suspend fun auditConfig(
         config: TvBoxConfig,
-        maxSitesToProbe: Int = 20,
-        maxConcurrency: Int = 4,
+        maxSitesToProbe: Int = 18,
+        maxConcurrency: Int = 6,
     ): ConfigProbeOutcome = coroutineScope {
         val supported = sourceManager.filterSupportedVodSites(config).take(maxSitesToProbe)
         val semaphore = Semaphore(maxConcurrency)
@@ -181,7 +179,6 @@ class SiteHealthProber @Inject constructor(
             .filter { (reportMap[it.key]?.healthScore ?: 0f) >= 35f }
             .sortedByDescending { reportMap[it.key]?.healthScore ?: 0f }
 
-        // Keep at least reachable sites if strict playback probes all failed (e.g. geo/header sites)
         val finalSites = healthySites.ifEmpty {
             supported
                 .filter { reportMap[it.key]?.reachable == true }

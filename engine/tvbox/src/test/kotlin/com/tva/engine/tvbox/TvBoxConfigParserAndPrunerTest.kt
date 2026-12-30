@@ -92,4 +92,33 @@ class TvBoxConfigParserAndPrunerTest {
         assertTrue(sorted[2].pruned)
         assertTrue(sorted[3].pruned)
     }
+
+    @Test
+    fun `parse supports MoonTV api_site format and extracts TVBox multi-repo urls`() {
+        val moonTvJson = """
+            {
+              "api_site": {
+                "dyttzy": {
+                  "name": "电影天堂",
+                  "api": "https://caiji.dyttzyapi.com/api.php/provide/vod"
+                },
+                "lzi": {
+                  "name": "量子资源",
+                  "api": "https://cj.lziapi.com/api.php/provide/vod"
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = parser.parse(moonTvJson).getOrThrow()
+        assertEquals(2, parsed.sites.size)
+        assertEquals("电影天堂", parsed.sites[0].name)
+
+        val multiRepo = """
+            {"urls":[{"name":"精选仓","url":"https://cdn.jsdelivr.net/gh/qist/tvbox@master/jsm.json"}]}
+        """.trimIndent()
+        val subRepos = parser.extractMultiRepoUrls(multiRepo)
+        assertEquals(1, subRepos.size)
+        assertEquals("精选仓", subRepos[0].first)
+        assertTrue(BuiltInSourceIndexes.defaults.isNotEmpty())
+    }
 }

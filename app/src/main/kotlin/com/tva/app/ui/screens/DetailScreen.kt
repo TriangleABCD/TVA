@@ -168,13 +168,13 @@ fun DetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "播放线路（已按剪枝引擎优选排序）",
+                            text = "播放线路（已自动过滤广告与低质线路）",
                             style = MaterialTheme.typography.titleLarge,
                             color = TvaColors.TextPrimary,
                         )
                         if (prunedCount > 0) {
                             TvaPillButton(
-                                text = if (showPruned) "隐藏已剪枝低质线 ($prunedCount)" else "展开已剪枝低质线 ($prunedCount)",
+                                text = if (showPruned) "隐藏已屏蔽线路 ($prunedCount)" else "显示已屏蔽低质线路 ($prunedCount)",
                                 onClick = { showPruned = !showPruned },
                             )
                         }

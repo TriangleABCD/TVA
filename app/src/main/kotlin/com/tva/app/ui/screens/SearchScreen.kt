@@ -53,12 +53,12 @@ fun SearchScreen(
         ) {
             Column {
                 Text(
-                    text = "🔍 全站并发聚合搜索",
+                    text = "🔍 搜索电影 / 电视剧",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TvaColors.TvaAmber,
                 )
                 Text(
-                    text = "支持在手机「TemPad → 推播」直接输入片名推送搜索，免去遥控器打字",
+                    text = "用手机扫二维码打开「手机助手」直接发片名搜片，免去遥控器打字",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvaColors.TextSecondary,
                 )
@@ -158,7 +158,7 @@ fun SearchScreen(
 
             uiState.searchQuery.isNotBlank() -> {
                 Text(
-                    text = "暂未找到结果，可尝试更换关键词或在时间线健康中心导入更多源。",
+                    text = "暂未找到相关影片，可更换关键词或前往「片源管理」更新更多片源。",
                     style = MaterialTheme.typography.bodyLarge,
                     color = TvaColors.TextSecondary,
                 )

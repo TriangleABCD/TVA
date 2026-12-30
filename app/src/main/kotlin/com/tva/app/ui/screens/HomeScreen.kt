@@ -35,6 +35,8 @@ import com.tva.core.designsystem.theme.TvaColors
 @Composable
 fun HomeScreen(
     uiState: TvaUiState,
+    onAutoFindSources: () -> Unit,
+    onAiDiscoverSources: () -> Unit,
     onSelectSite: (String) -> Unit,
     onSelectCategory: (String) -> Unit,
     onOpenVodDetail: (siteKey: String, vodId: String) -> Unit,
@@ -42,7 +44,6 @@ fun HomeScreen(
     onOpenTimelineHealth: () -> Unit,
     onOpenTemPadSettings: () -> Unit,
     onPlayDemo: (title: String, url: String) -> Unit,
-    onProbeDemo: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -69,15 +70,15 @@ fun HomeScreen(
                 )
                 Column {
                     Text(
-                        text = "TV AGENT · 神圣观影时间线",
+                        text = "智能电视影视",
                         style = MaterialTheme.typography.labelLarge,
                         color = TvaColors.TextPrimary,
                     )
                     Text(
-                        text = if (uiState.activeSnapshot != null) {
-                            "快照 #${uiState.activeSnapshot.versionId} · ${uiState.activeSites.size} 活跃站点"
+                        text = if (uiState.activeSites.isNotEmpty()) {
+                            "当前已有 ${uiState.activeSites.size} 个可用片源"
                         } else {
-                            "For All Timelines. Always Playable."
+                            "自动找片源 · 省心看大片"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = TvaColors.TextSecondary,
@@ -88,11 +89,11 @@ fun HomeScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvaPillButton(text = "搜索", leadingEmoji = "🔍", onClick = onOpenSearch)
                 TvaPillButton(
-                    text = "时间线 (${uiState.activeSites.size})",
-                    leadingEmoji = "🛰",
+                    text = "片源管理 (${uiState.activeSites.size})",
+                    leadingEmoji = "📡",
                     onClick = onOpenTimelineHealth,
                 )
-                TvaPillButton(text = "TemPad", leadingEmoji = "📱", onClick = onOpenTemPadSettings)
+                TvaPillButton(text = "手机助手", leadingEmoji = "📱", onClick = onOpenTemPadSettings)
             }
         }
 
@@ -125,13 +126,12 @@ fun HomeScreen(
         }
 
         if (uiState.activeSites.isEmpty()) {
-            // Empty-Shell Onboarding Hero
-            EmptyTimelineHero(
+            EmptySourcesOnboardingCard(
                 uiState = uiState,
-                onPlayDemo = onPlayDemo,
-                onProbeDemo = onProbeDemo,
+                onAutoFindSources = onAutoFindSources,
+                onAiDiscoverSources = onAiDiscoverSources,
                 onOpenTemPadSettings = onOpenTemPadSettings,
-                onOpenTimelineHealth = onOpenTimelineHealth,
+                onPlayDemo = onPlayDemo,
             )
         } else {
             // Site Switcher Pills
@@ -183,7 +183,7 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             CircularProgressIndicator(color = TvaColors.TvaAmber)
-                            Text("正在从当前站点加载片单…", color = TvaColors.TextSecondary)
+                            Text("正在加载片单…", color = TvaColors.TextSecondary)
                         }
                     }
                 }
@@ -207,9 +207,9 @@ fun HomeScreen(
                                     onClick = { onSelectSite(uiState.selectedSiteKey) },
                                 )
                                 TvaPillButton(
-                                    text = "前往时间线体检/换源",
-                                    leadingEmoji = "🛰",
-                                    onClick = onOpenTimelineHealth,
+                                    text = "一键自动换新源",
+                                    leadingEmoji = "🔍",
+                                    onClick = onAutoFindSources,
                                 )
                             }
                         }
@@ -247,13 +247,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun EmptyTimelineHero(
+private fun EmptySourcesOnboardingCard(
     uiState: TvaUiState,
-    onPlayDemo: (String, String) -> Unit,
-    onProbeDemo: () -> Unit,
+    onAutoFindSources: () -> Unit,
+    onAiDiscoverSources: () -> Unit,
     onOpenTemPadSettings: () -> Unit,
-    onOpenTimelineHealth: () -> Unit,
+    onPlayDemo: (String, String) -> Unit,
 ) {
+    val busy = uiState.autoFindingSources || uiState.aiDiscoveringSources
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -272,29 +273,66 @@ private fun EmptyTimelineHero(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             TvaBadge(
-                text = "神圣时间线待初始化 · 纯净空壳模式",
+                text = "欢迎使用 · 一键开始看片",
                 color = TvaColors.TvaAmberSoft,
                 bgColor = TvaColors.TvaAmberDim,
             )
             Text(
-                text = "扫码打开「时间平板 TemPad」导入影视源或启动 AI 自动寻源体检",
+                text = "不用自己到处找链接，按一下确认键自动为您找好可用片源",
                 style = MaterialTheme.typography.headlineMedium,
                 color = TvaColors.TextPrimary,
             )
             Text(
-                text = "支持标准 TVBox JSON 链接、单站苹果 CMS API 接口或直接粘贴 JSON。导入后 TVA 将自动执行真起播探针、剪除失效/广告源并生成可回滚快照。",
+                text = "已内置常用公开片源列表，点击即可自动测速、过滤广告与失效站点；如果未来默认片源失效，还可以用「AI 全网找新源」让 AI 自己上网搜最新可用片源。",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TvaColors.TextSecondary,
             )
+
+            if (busy || uiState.discoveryProgressText.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvaColors.SurfaceDark)
+                        .border(1.dp, TvaColors.BorderSubtle, RoundedCornerShape(10.dp))
+                        .padding(14.dp),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            color = TvaColors.TvaAmber,
+                            modifier = Modifier.height(22.dp).width(22.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                    }
+                    Text(
+                        text = uiState.discoveryProgressText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TvaColors.TvaAmberSoft,
+                    )
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 TvaPillButton(
-                    text = "扫码配源 / TemPad",
-                    leadingEmoji = "📱",
+                    text = if (uiState.autoFindingSources) "正在自动找源测速…" else "一键自动找片源",
+                    leadingEmoji = "🔍",
                     accent = true,
+                    onClick = onAutoFindSources,
+                )
+                TvaPillButton(
+                    text = if (uiState.aiDiscoveringSources) "AI 全网搜索中…" else "AI 全网找新源",
+                    leadingEmoji = "✨",
+                    onClick = onAiDiscoverSources,
+                )
+                TvaPillButton(
+                    text = "手机扫码助手",
+                    leadingEmoji = "📱",
                     onClick = onOpenTemPadSettings,
                 )
                 TvaPillButton(
-                    text = "播放 HLS 演示流",
+                    text = "演示视频",
                     leadingEmoji = "▶",
                     onClick = {
                         onPlayDemo(
@@ -302,16 +340,6 @@ private fun EmptyTimelineHero(
                             TvaMainViewModel.DEMO_HLS_STREAM_URL,
                         )
                     },
-                )
-                TvaPillButton(
-                    text = if (uiState.probingDemoStream) "探针测活中…" else "运行 L1 起播探针",
-                    leadingEmoji = "🔍",
-                    onClick = onProbeDemo,
-                )
-                TvaPillButton(
-                    text = "时间线健康中心",
-                    leadingEmoji = "🛰",
-                    onClick = onOpenTimelineHealth,
                 )
             }
         }

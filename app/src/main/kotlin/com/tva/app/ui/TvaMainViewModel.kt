@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tva.companion.tempad.QrCodeGenerator
 import com.tva.companion.tempad.TemPadServer
 import com.tva.core.database.LlmConfigStore
+import com.tva.core.model.AgentEvent
 import com.tva.core.model.HealthReport
 import com.tva.core.model.LlmConfig
 import com.tva.core.model.SiteConfig
@@ -19,6 +20,7 @@ import com.tva.core.model.VodPlayGroup
 import com.tva.core.model.WatchHistoryItem
 import com.tva.engine.agent.OpenAiCompatibleClient
 import com.tva.engine.agent.SacredTimelineManager
+import com.tva.engine.agent.SourceDiscoveryWorkflow
 import com.tva.engine.playback.PlaybackProbe
 import com.tva.engine.playback.TvaPlayerFactory
 import com.tva.engine.tvbox.TvBoxSourceManager
@@ -56,16 +58,19 @@ data class TvaUiState(
     val temPadUrl: String = "",
     val temPadQrBitmap: Bitmap? = null,
     val llmConfig: LlmConfig = LlmConfig(),
-    val lastLlmCheckText: String = "尚未执行时间线模型自检",
+    val lastLlmCheckText: String = "尚未测试 AI 模型连接",
     val checkingLlm: Boolean = false,
     val probingDemoStream: Boolean = false,
     val activeStatusPill: StatusPillMessage? = null,
-    // Sacred Timeline & Health
+    // Sources & Health
     val activeSnapshot: TimelineSnapshot? = null,
     val snapshots: List<TimelineSnapshot> = emptyList(),
     val siteHealthReports: List<HealthReport> = emptyList(),
     val activeSites: List<SiteConfig> = emptyList(),
     val auditingTimeline: Boolean = false,
+    val autoFindingSources: Boolean = false,
+    val aiDiscoveringSources: Boolean = false,
+    val discoveryProgressText: String = "",
     // Home Browsing
     val selectedSiteKey: String = "",
     val categories: List<VodCategory> = emptyList(),
@@ -94,6 +99,7 @@ class TvaMainViewModel @Inject constructor(
     private val playbackProbe: PlaybackProbe,
     private val sourceManager: TvBoxSourceManager,
     private val timelineManager: SacredTimelineManager,
+    private val discoveryWorkflow: SourceDiscoveryWorkflow,
     val playerFactory: TvaPlayerFactory,
 ) : ViewModel() {
 
@@ -106,6 +112,7 @@ class TvaMainViewModel @Inject constructor(
     private var homeLoadJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+    private var discoveryJob: Job? = null
 
     init {
         val url = temPadServer.startIfNeeded()
@@ -183,6 +190,96 @@ class TvaMainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * One-click auto source discovery from built-in default public indexes (works even without API Key).
+     */
+    fun autoFindSourcesFromDefaults() {
+        if (_uiState.value.autoFindingSources || _uiState.value.aiDiscoveringSources) return
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    autoFindingSources = true,
+                    discoveryProgressText = "正在从内置公开片源库自动筛选并检测可播线路…",
+                )
+            }
+            showPill(icon = "🔍", text = "正在自动找可用片源并测试播放，请稍候…")
+            val result = timelineManager.autoFindFromBuiltInIndexes { progress ->
+                _uiState.update { it.copy(discoveryProgressText = progress) }
+            }
+            _uiState.update { it.copy(autoFindingSources = false) }
+            result.fold(
+                onSuccess = { summary ->
+                    _uiState.update {
+                        it.copy(discoveryProgressText = "已自动找到 ${summary.healthySites} 个可用高清片源（屏蔽 ${summary.prunedSites} 个失效/广告源）")
+                    }
+                    showPill(
+                        icon = "✅",
+                        text = "找到 ${summary.healthySites} 个可用片源，已自动启用！",
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "自动找源失败，请检查网络"
+                    _uiState.update { it.copy(discoveryProgressText = msg) }
+                    showPill(icon = "⚠", text = msg.take(40), isWarning = true)
+                },
+            )
+        }
+    }
+
+    /**
+     * Full AI Web Search + Web Fetch + Real Playback Probing discovery directly from the TV!
+     */
+    fun aiAutoDiscoverSources() {
+        if (_uiState.value.aiDiscoveringSources || _uiState.value.autoFindingSources) return
+        val cfg = llmConfigStore.current()
+        if (!cfg.isConfigured) {
+            showPill(icon = "⚠", text = "请先在「手机助手」填写 AI API Key，或直接使用「一键自动找片源」", isWarning = true)
+            _navEvents.tryEmit("tempad")
+            return
+        }
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiDiscoveringSources = true,
+                    discoveryProgressText = "AI 助手正在联网搜索最新片源仓库…",
+                )
+            }
+            showPill(icon = "✨", text = "AI 助手正在全网搜索最新可用片源…")
+            discoveryWorkflow.discoverAndHeal(
+                config = cfg,
+                userInstruction = "请先用 web_search 全网搜索最新可用的 TVBox 或 MoonTV 公开 JSON 片源，再用 web_fetch 提取链接并实测播放后保存启用。",
+            ).collect { ev ->
+                when (ev) {
+                    is AgentEvent.Thinking -> {
+                        _uiState.update { it.copy(discoveryProgressText = ev.summary) }
+                    }
+                    is AgentEvent.ToolStarted -> {
+                        _uiState.update { it.copy(discoveryProgressText = "正在${ev.displayLabel}…") }
+                        showPill(icon = "✨", text = "AI：正在${ev.displayLabel}…")
+                    }
+                    is AgentEvent.ToolFinished -> {
+                        _uiState.update { it.copy(discoveryProgressText = "${ev.toolName} 完成") }
+                    }
+                    is AgentEvent.FinalAnswer -> {
+                        _uiState.update {
+                            it.copy(aiDiscoveringSources = false, discoveryProgressText = ev.content)
+                        }
+                        showPill(icon = "✅", text = "AI 自动找源完成，片源已更新！")
+                    }
+                    is AgentEvent.Failed -> {
+                        _uiState.update {
+                            it.copy(aiDiscoveringSources = false, discoveryProgressText = "AI 找源失败：${ev.reason}")
+                        }
+                        showPill(icon = "⚠", text = "AI 找源失败：${ev.reason.take(36)}", isWarning = true)
+                    }
+                }
+            }
+            _uiState.update { it.copy(aiDiscoveringSources = false) }
+        }
+    }
+
     fun selectSite(siteKey: String) {
         val site = _uiState.value.activeSites.firstOrNull { it.key == siteKey } ?: return
         homeLoadJob?.cancel()
@@ -212,7 +309,7 @@ class TvaMainViewModel @Inject constructor(
                         it.copy(
                             loadingHome = false,
                             homeItems = emptyList(),
-                            homeError = "加载站点「${site.name}」失败：${ex.message ?: "网络异常"}",
+                            homeError = "加载「${site.name}」失败：${ex.message ?: "网络异常"}",
                         )
                     }
                 },
@@ -248,7 +345,7 @@ class TvaMainViewModel @Inject constructor(
         if (trimmed.isBlank()) return
         val sites = _uiState.value.activeSites
         if (sites.isEmpty()) {
-            showPill(icon = "⚠", text = "请先在「时间线」或手机 TemPad 导入影视源", isWarning = true)
+            showPill(icon = "⚠", text = "还没有片源，请先在首页点击「一键自动找片源」", isWarning = true)
             return
         }
         searchJob?.cancel()
@@ -259,7 +356,7 @@ class TvaMainViewModel @Inject constructor(
             _uiState.update { it.copy(searching = false, searchResults = results) }
             showPill(
                 icon = if (results.isNotEmpty()) "🔍" else "⚠",
-                text = if (results.isNotEmpty()) "聚合找到 ${results.size} 条结果" else "未在当前活跃源中找到「$trimmed」",
+                text = if (results.isNotEmpty()) "共找到 ${results.size} 条播放资源" else "暂时没找到「$trimmed」",
                 isWarning = results.isEmpty(),
             )
         }
@@ -268,7 +365,7 @@ class TvaMainViewModel @Inject constructor(
     fun openVodDetail(siteKey: String, vodId: String) {
         val site = _uiState.value.activeSites.firstOrNull { it.key == siteKey }
         if (site == null) {
-            showPill(icon = "⚠", text = "该站点不在当前时间线中", isWarning = true)
+            showPill(icon = "⚠", text = "该片源已不在当前列表中", isWarning = true)
             return
         }
         _navEvents.tryEmit("detail")
@@ -320,7 +417,7 @@ class TvaMainViewModel @Inject constructor(
                     title = title,
                     playGroups = listOf(
                         VodPlayGroup(
-                            flag = "直链播放",
+                            flag = "直接播放",
                             episodes = listOf(VodEpisode(name = "正片", url = streamUrl)),
                         ),
                     ),
@@ -366,18 +463,18 @@ class TvaMainViewModel @Inject constructor(
     fun reAuditActiveTimeline() {
         viewModelScope.launch {
             _uiState.update { it.copy(auditingTimeline = true) }
-            showPill(icon = "🔍", text = "正在对全部活跃站点执行真实起播探针体检…")
+            showPill(icon = "🩺", text = "正在逐一检测当前片源是否可正常播放…")
             val res = timelineManager.reAuditActiveTimeline()
             _uiState.update { it.copy(auditingTimeline = false) }
             res.fold(
                 onSuccess = { summary ->
                     showPill(
                         icon = "✅",
-                        text = "体检完成：${summary.healthySites}/${summary.totalSites} 健康，已剪枝 ${summary.prunedSites} 站",
+                        text = "检测完成：${summary.healthySites} 个可用，屏蔽 ${summary.prunedSites} 个失效源",
                     )
                 },
                 onFailure = { err ->
-                    showPill(icon = "⚠", text = err.message ?: "体检失败", isWarning = true)
+                    showPill(icon = "⚠", text = err.message ?: "检测失败", isWarning = true)
                 },
             )
         }
@@ -388,10 +485,10 @@ class TvaMainViewModel @Inject constructor(
             val res = timelineManager.rollbackTo(versionId)
             res.fold(
                 onSuccess = { snap ->
-                    showPill(icon = "↩", text = "已回滚至快照 #${snap.versionId} (${snap.label})")
+                    showPill(icon = "↩", text = "已恢复历史片源版本 #${snap.versionId}")
                 },
                 onFailure = { err ->
-                    showPill(icon = "⚠", text = err.message ?: "回滚失败", isWarning = true)
+                    showPill(icon = "⚠", text = err.message ?: "恢复失败", isWarning = true)
                 },
             )
         }
@@ -400,22 +497,22 @@ class TvaMainViewModel @Inject constructor(
     fun testLlmConnection() {
         val cfg = llmConfigStore.current()
         if (!cfg.isConfigured) {
-            showPill(icon = "⚠", text = "请先用手机扫码 TemPad 填入 API Key", isWarning = true)
-            _uiState.update { it.copy(lastLlmCheckText = "未配置 API Key，请扫描左侧二维码用手机输入") }
+            showPill(icon = "⚠", text = "请先用手机扫码填写 AI API Key", isWarning = true)
+            _uiState.update { it.copy(lastLlmCheckText = "尚未填写 API Key，请用手机扫左侧二维码配置") }
             return
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(checkingLlm = true, lastLlmCheckText = "正在向 ${cfg.fastModel} 发起时间线自检…") }
+            _uiState.update { it.copy(checkingLlm = true, lastLlmCheckText = "正在测试连接 ${cfg.fastModel}…") }
             val result = llmClient.testConnection(cfg)
             if (result.ok) {
-                val msg = "连通成功 (${result.latencyMs}ms) · ${result.modelReply}"
+                val msg = "连接成功 (${result.latencyMs}ms) · ${result.modelReply}"
                 _uiState.update { it.copy(checkingLlm = false, lastLlmCheckText = msg) }
-                showPill(icon = "✨", text = "神圣时间线已连通 (${result.latencyMs}ms)")
+                showPill(icon = "✅", text = "AI 模型连接正常 (${result.latencyMs}ms)")
             } else {
-                val msg = "连通失败 (${result.latencyMs}ms) · ${result.errorMessage}"
+                val msg = "连接失败 (${result.latencyMs}ms) · ${result.errorMessage}"
                 _uiState.update { it.copy(checkingLlm = false, lastLlmCheckText = msg) }
-                showPill(icon = "⚠", text = "模型连通失败：${result.errorMessage.take(36)}", isWarning = true)
+                showPill(icon = "⚠", text = "模型连接失败：${result.errorMessage.take(36)}", isWarning = true)
             }
         }
     }
@@ -423,13 +520,13 @@ class TvaMainViewModel @Inject constructor(
     fun probeDemoStream() {
         viewModelScope.launch {
             _uiState.update { it.copy(probingDemoStream = true) }
-            showPill(icon = "🔍", text = "PlaybackProbe 正在实测 HLS 流与首个分片…")
+            showPill(icon = "🔍", text = "正在测试视频播放连通性…")
             val res = playbackProbe.probeL1(DEMO_HLS_STREAM_URL)
             _uiState.update { it.copy(probingDemoStream = false) }
             if (res.playable) {
-                showPill(icon = "✅", text = "演示流 L1 探针通过 · HLS 分片可达 (${res.ttffMs}ms)")
+                showPill(icon = "✅", text = "视频流连接正常（响应 ${res.ttffMs}ms）")
             } else {
-                showPill(icon = "⚠", text = "演示流探针失败：${res.failureReason}", isWarning = true)
+                showPill(icon = "⚠", text = "视频流测试失败：${res.failureReason}", isWarning = true)
             }
         }
     }
@@ -448,7 +545,7 @@ class TvaMainViewModel @Inject constructor(
     }
 
     companion object {
-        const val DEMO_HLS_STREAM_TITLE = "TVA 演示流 · Big Buck Bunny (HLS)"
+        const val DEMO_HLS_STREAM_TITLE = "演示视频 · Big Buck Bunny"
         const val DEMO_HLS_STREAM_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
     }
 }

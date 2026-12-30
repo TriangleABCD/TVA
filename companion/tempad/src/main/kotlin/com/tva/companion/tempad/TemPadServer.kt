@@ -166,6 +166,7 @@ class TemPadServer @Inject constructor(
                     method == Method.POST && path == "/api/config/llm" -> handleSaveLlmConfig(readBody(session))
                     method == Method.POST && path == "/api/config/llm/test" -> handleTestLlmConfig(readBody(session))
                     method == Method.GET && path == "/api/timeline" -> handleGetTimeline()
+                    method == Method.POST && path == "/api/timeline/autofind" -> handleAutoFindTimeline()
                     method == Method.POST && path == "/api/timeline/import" -> handleImportTimeline(readBody(session))
                     method == Method.POST && path == "/api/timeline/audit" -> handleAuditTimeline()
                     method == Method.POST && path == "/api/timeline/discover" -> handleDiscoverTimeline(readBody(session))
@@ -221,7 +222,7 @@ class TemPadServer @Inject constructor(
             smartModel = payload.smartModel.ifBlank { payload.fastModel.ifBlank { existing.smartModel } },
         )
         llmConfigStore.save(updated)
-        _notifications.tryEmit("📱 已通过 TemPad 更新模型配置 (${updated.fastModel})")
+        _notifications.tryEmit("📱 已通过手机助手保存 AI 模型设置 (${updated.fastModel})")
         return handleGetLlmConfig()
     }
 
@@ -243,7 +244,7 @@ class TemPadServer @Inject constructor(
 
         val res = runBlocking { llmClient.testConnection(testCfg) }
         if (res.ok) {
-            _notifications.tryEmit("✨ 神圣时间线模型自检通过 (${res.latencyMs}ms)")
+            _notifications.tryEmit("✅ AI 模型连接正常 (${res.latencyMs}ms)")
         }
         val body = json.encodeToString(
             TestConnectionResponse.serializer(),
@@ -274,19 +275,37 @@ class TemPadServer @Inject constructor(
         )
     }
 
+    private fun handleAutoFindTimeline(): NanoHTTPD.Response {
+        _notifications.tryEmit("🔍 正在自动扫描公开片源并测试播放…")
+        val res = runBlocking { timelineManager.autoFindFromBuiltInIndexes() }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 自动找到 ${summary.healthySites} 个可用片源，已启用！")
+                ImportTimelineResponse(ok = true, summary = summary)
+            },
+            onFailure = { err ->
+                ImportTimelineResponse(ok = false, error = err.message ?: "自动找源失败")
+            },
+        )
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(ImportTimelineResponse.serializer(), resp),
+        )
+    }
+
     private fun handleImportTimeline(rawBody: String): NanoHTTPD.Response {
         val req = json.decodeFromString(ImportTimelineRequest.serializer(), rawBody)
-        _notifications.tryEmit("🛰 TemPad 正在导入并体检影视源…")
+        _notifications.tryEmit("📡 正在导入并检测片源…")
         val res = runBlocking {
             timelineManager.importAndAudit(
                 input = req.input,
-                label = req.label.ifBlank { "TemPad 导入" },
+                label = req.label.ifBlank { "手机导入" },
                 runProbe = req.runProbe,
             )
         }
         val resp = res.fold(
             onSuccess = { summary ->
-                _notifications.tryEmit("✅ 神圣时间线已更新：${summary.healthySites}/${summary.totalSites} 站点可用")
+                _notifications.tryEmit("✅ 片源已更新：${summary.healthySites}/${summary.totalSites} 个可用")
                 ImportTimelineResponse(ok = true, summary = summary)
             },
             onFailure = { err ->
@@ -300,15 +319,15 @@ class TemPadServer @Inject constructor(
     }
 
     private fun handleAuditTimeline(): NanoHTTPD.Response {
-        _notifications.tryEmit("🔍 正在对当前神圣时间线执行全站起播探针体检…")
+        _notifications.tryEmit("🩺 正在逐一检测当前片源是否可播…")
         val res = runBlocking { timelineManager.reAuditActiveTimeline() }
         val resp = res.fold(
             onSuccess = { summary ->
-                _notifications.tryEmit("✅ 体检完成：${summary.healthySites} 站健康，已剪枝 ${summary.prunedSites} 站")
+                _notifications.tryEmit("✅ 检测完成：${summary.healthySites} 个可用，屏蔽 ${summary.prunedSites} 个失效源")
                 ImportTimelineResponse(ok = true, summary = summary)
             },
             onFailure = { err ->
-                ImportTimelineResponse(ok = false, error = err.message ?: "体检失败")
+                ImportTimelineResponse(ok = false, error = err.message ?: "检测失败")
             },
         )
         return jsonResponse(
@@ -318,9 +337,10 @@ class TemPadServer @Inject constructor(
     }
 
     private fun handleDiscoverTimeline(rawBody: String): NanoHTTPD.Response {
-        val req = json.decodeFromString(DiscoverTimelineRequest.serializer(), rawBody)
+        val req = runCatching { json.decodeFromString(DiscoverTimelineRequest.serializer(), rawBody) }
+            .getOrDefault(DiscoverTimelineRequest(instruction = ""))
         val cfg = llmConfigStore.current()
-        _notifications.tryEmit("✨ 时间管家正在执行自动寻源与探针验活…")
+        _notifications.tryEmit("✨ AI 助手正在全网搜索最新可用片源…")
         val events = runBlocking {
             discoveryWorkflow.discoverAndHeal(cfg, req.instruction).toList()
         }
@@ -330,14 +350,14 @@ class TemPadServer @Inject constructor(
         for (ev in events) {
             when (ev) {
                 is AgentEvent.Thinking -> trace += ev.summary
-                is AgentEvent.ToolStarted -> trace += "🔧 ${ev.displayLabel} (${ev.toolName})"
+                is AgentEvent.ToolStarted -> trace += "🔧 ${ev.displayLabel}"
                 is AgentEvent.ToolFinished -> trace += "${if (ev.success) "✅" else "❌"} ${ev.toolName}: ${ev.brief}"
                 is AgentEvent.FinalAnswer -> answer = ev.content
                 is AgentEvent.Failed -> error = ev.reason
             }
         }
         if (error.isEmpty()) {
-            _notifications.tryEmit("✨ AI 自动寻源完成，神圣时间线已同步")
+            _notifications.tryEmit("✅ AI 找源完成，片源已自动更新！")
         }
         val resp = ChatResponse(ok = error.isEmpty(), answer = answer, trace = trace, error = error)
         return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(ChatResponse.serializer(), resp))
@@ -348,11 +368,11 @@ class TemPadServer @Inject constructor(
         val res = runBlocking { timelineManager.rollbackTo(req.versionId) }
         return res.fold(
             onSuccess = { snap ->
-                _notifications.tryEmit("↩ 已回滚至快照 #${snap.versionId} (${snap.label})")
+                _notifications.tryEmit("↩ 已恢复历史片源版本 #${snap.versionId}")
                 jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true,"versionId":${snap.versionId}}""")
             },
             onFailure = { err ->
-                val msg = (err.message ?: "回滚失败").replace("\"", "'")
+                val msg = (err.message ?: "恢复失败").replace("\"", "'")
                 jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":false,"error":"$msg"}""")
             },
         )
@@ -364,7 +384,7 @@ class TemPadServer @Inject constructor(
         val events = runBlocking {
             agentRuntime.run(
                 config = cfg,
-                systemPrompt = "你是 TVA（时间变异管理局）的电视端影视智能管家，回答简洁友好、中文回复，专注于电影/剧集推荐与观影问答。",
+                systemPrompt = "你是 TVA 电视的 AI 观影助手，回答通俗易懂、简洁友好、适合全家人使用，专注于电影和电视剧推荐与问答。",
                 userPrompt = req.prompt,
             ).toList()
         }
@@ -392,7 +412,7 @@ class TemPadServer @Inject constructor(
             "播放链接必须以 http:// 或 https:// 开头"
         }
         _pushPlayEvents.tryEmit(TemPadPushPlayEvent(title = req.title, streamUrl = req.url))
-        _notifications.tryEmit("📺 TemPad 推送播放: ${req.title}")
+        _notifications.tryEmit("📺 手机推送播放: ${req.title}")
         return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
     }
 
@@ -401,7 +421,7 @@ class TemPadServer @Inject constructor(
         val q = req.query.trim()
         require(q.isNotBlank()) { "搜索关键词不能为空" }
         _pushSearchEvents.tryEmit(q)
-        _notifications.tryEmit("🔍 TemPad 推送搜索: $q")
+        _notifications.tryEmit("🔍 手机推送搜索: $q")
         return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
     }
 

@@ -48,12 +48,12 @@ fun TemPadSettingsScreen(
         ) {
             Column {
                 Text(
-                    text = "📱 时间平板 TemPad · 模型与伴侣连接",
+                    text = "📱 手机扫码助手 · 配置 AI 与远程控制",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TvaColors.TvaAmber,
                 )
                 Text(
-                    text = "告别遥控器输入长串 API Key：同一 Wi-Fi 下手机浏览器扫码即连",
+                    text = "不用遥控器打字：同一 Wi-Fi 下手机扫二维码即可配置 AI 密钥、找片和投屏",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvaColors.TextSecondary,
                 )
@@ -123,7 +123,7 @@ fun TemPadSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "当前 LLM 模型配置",
+                        text = "当前 AI 模型设置",
                         style = MaterialTheme.typography.titleLarge,
                         color = TvaColors.TextPrimary,
                     )
@@ -134,10 +134,10 @@ fun TemPadSettingsScreen(
                     )
                 }
 
-                InfoLine("API Base URL", uiState.llmConfig.baseUrl)
-                InfoLine("Fast 模型（主力）", uiState.llmConfig.fastModel)
-                InfoLine("Smart 模型（自愈）", uiState.llmConfig.smartModel)
-                InfoLine("API Key 状态", if (uiState.llmConfig.apiKey.isNotBlank()) "已加密保存于本机" else "未设置")
+                InfoLine("接口地址 (Base URL)", uiState.llmConfig.baseUrl)
+                InfoLine("日常模型（搜片/问答/字幕）", uiState.llmConfig.fastModel)
+                InfoLine("高级模型（自动修源）", uiState.llmConfig.smartModel)
+                InfoLine("API 密钥状态", if (uiState.llmConfig.apiKey.isNotBlank()) "已加密保存于本机" else "未填写")
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -150,14 +150,14 @@ fun TemPadSettingsScreen(
                         .padding(14.dp),
                 ) {
                     Text(
-                        text = "自检状态：${uiState.lastLlmCheckText}",
+                        text = "测试结果：${uiState.lastLlmCheckText}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TvaColors.TextPrimary,
                     )
                 }
 
                 TvaPillButton(
-                    text = if (uiState.checkingLlm) "正在测试模型连通性…" else "测试 LLM 连通性",
+                    text = if (uiState.checkingLlm) "正在测试连接…" else "测试 AI 模型连接",
                     leadingEmoji = "⚡",
                     accent = true,
                     onClick = onTestLlm,

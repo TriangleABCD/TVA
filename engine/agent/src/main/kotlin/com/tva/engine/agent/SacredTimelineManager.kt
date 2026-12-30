@@ -12,6 +12,7 @@ import com.tva.core.model.TimelineAuditSummary
 import com.tva.core.model.TimelineSnapshot
 import com.tva.core.model.TvBoxConfig
 import com.tva.core.model.WatchHistoryItem
+import com.tva.engine.tvbox.BuiltInSourceIndexes
 import com.tva.engine.tvbox.TvBoxSourceManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,8 +20,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Coordinates the "Sacred Timeline" (神圣时间线):
- * atomic config snapshots, real site health audits, rollback, and watch history.
+ * Manages active video sources, one-click built-in index scanning,
+ * real playback health audits, version backups (rollback), and watch history.
  */
 @Singleton
 class SacredTimelineManager @Inject constructor(
@@ -92,15 +93,47 @@ class SacredTimelineManager @Inject constructor(
         return sourceManager.decodeStoredConfig(active.configJson)
     }
 
+    /**
+     * One-click auto-setup using built-in default public community index URLs (no API Key needed).
+     * Tries each built-in index (CDN primary + GitHub raw fallback) until it finds verified playable sites.
+     */
+    suspend fun autoFindFromBuiltInIndexes(
+        onProgress: (String) -> Unit = {},
+    ): Result<TimelineAuditSummary> {
+        var lastError: Throwable? = null
+        for (preset in BuiltInSourceIndexes.defaults) {
+            onProgress("正在扫描「${preset.name}」并检测播放线路…")
+            val candidates = listOfNotNull(
+                preset.url.takeIf { it.isNotBlank() },
+                preset.fallbackUrl.takeIf { it.isNotBlank() },
+            )
+            for (url in candidates) {
+                val res = importAndAudit(
+                    input = url,
+                    label = "自动优选 · ${preset.name.substringBefore(" (")}",
+                    runProbe = true,
+                )
+                val summary = res.getOrNull()
+                if (summary != null && summary.healthySites > 0) {
+                    return Result.success(summary)
+                }
+                lastError = res.exceptionOrNull() ?: lastError
+            }
+        }
+        return Result.failure(
+            lastError ?: IllegalStateException("默认公开源列表暂时均不可用，请点击「AI 全网找新源」自动搜索最新片源"),
+        )
+    }
+
     suspend fun importAndAudit(
         input: String,
-        label: String = "导入配置",
+        label: String = "导入片源",
         runProbe: Boolean = true,
     ): Result<TimelineAuditSummary> = runCatching {
         val (parsedConfig, _) = sourceManager.loadConfigFromInput(input).getOrThrow()
         val supportedSites = sourceManager.filterSupportedVodSites(parsedConfig)
         require(supportedSites.isNotEmpty()) {
-            "配置中未发现可用的 CMS(JSON/XML) 影视站点（共解析 ${parsedConfig.sites.size} 个条目）"
+            "该配置中未找到可直接播放的影视站点（共解析 ${parsedConfig.sites.size} 条）"
         }
 
         val sourceUrl = if (input.trim().startsWith("http", ignoreCase = true)) input.trim() else "local://pasted-json"
@@ -109,7 +142,7 @@ class SacredTimelineManager @Inject constructor(
             healthProber.auditConfig(parsedConfig)
         } else {
             val now = System.currentTimeMillis()
-            val mockReports = supportedSites.map {
+            val quickReports = supportedSites.map {
                 HealthReport(
                     siteKey = it.key,
                     siteName = it.name,
@@ -118,12 +151,12 @@ class SacredTimelineManager @Inject constructor(
                     avgTtffMs = -1L,
                     healthScore = 60f,
                     checkedAtEpochMs = now,
-                    note = "未体检（快速导入）",
+                    note = "快速导入（暂未测速）",
                 )
             }
             ConfigProbeOutcome(
                 prunedConfig = parsedConfig.copy(sites = supportedSites),
-                reports = mockReports,
+                reports = quickReports,
                 healthyCount = supportedSites.size,
                 prunedCount = 0,
                 avgHealthScore = 60f,
@@ -160,7 +193,7 @@ class SacredTimelineManager @Inject constructor(
     }
 
     suspend fun reAuditActiveTimeline(): Result<TimelineAuditSummary> = runCatching {
-        val active = snapshotDao.getActive() ?: error("当前尚未导入任何神圣时间线配置")
+        val active = snapshotDao.getActive() ?: error("当前还没有配置任何片源")
         val config = sourceManager.decodeStoredConfig(active.configJson)
         val outcome = healthProber.auditConfig(config)
 
@@ -170,7 +203,7 @@ class SacredTimelineManager @Inject constructor(
         val committedId = if (outcome.healthyCount > 0) {
             snapshotDao.commitNewActive(
                 TimelineSnapshotEntity(
-                    label = "体检剪枝 (${outcome.healthyCount}可用)",
+                    label = "片源检测 (${outcome.healthyCount}个可用)",
                     sourceUrl = active.sourceUrl,
                     configJson = sourceManager.encodeConfig(outcome.prunedConfig),
                     activeSiteCount = outcome.healthyCount,
@@ -196,7 +229,7 @@ class SacredTimelineManager @Inject constructor(
 
     suspend fun rollbackTo(versionId: Long): Result<TimelineSnapshot> = runCatching {
         snapshotDao.activateVersion(versionId)
-        val active = snapshotDao.getActive() ?: error("回滚目标快照 #$versionId 不存在")
+        val active = snapshotDao.getActive() ?: error("历史版本 #$versionId 不存在")
         active.toModel()
     }
 

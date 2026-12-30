@@ -127,8 +127,8 @@ class OpenAiCompatibleClient @Inject constructor(
         val result = chatCompletion(
             config = config,
             messages = listOf(
-                AgentMessage(AgentRole.SYSTEM, "Reply concisely in Chinese within 15 characters."),
-                AgentMessage(AgentRole.USER, "TVA时间线自检，请回复：神圣时间线已连通"),
+                AgentMessage(AgentRole.SYSTEM, "请用简洁中文回复，不超过15个字。"),
+                AgentMessage(AgentRole.USER, "连接测试，请回复：AI 助手已连通"),
             ),
             temperature = 0.0,
         )
