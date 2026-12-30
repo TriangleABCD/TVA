@@ -103,11 +103,7 @@ class SacredTimelineManager @Inject constructor(
         var lastError: Throwable? = null
         for (preset in BuiltInSourceIndexes.defaults) {
             onProgress("正在扫描「${preset.name}」并检测播放线路…")
-            val candidates = listOfNotNull(
-                preset.url.takeIf { it.isNotBlank() },
-                preset.fallbackUrl.takeIf { it.isNotBlank() },
-            )
-            for (url in candidates) {
+            for (url in preset.urls) {
                 val res = importAndAudit(
                     input = url,
                     label = "自动优选 · ${preset.name.substringBefore(" (")}",

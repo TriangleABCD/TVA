@@ -50,7 +50,7 @@ class SourceDiscoveryWorkflow @Inject constructor(
             buildCurrentSourcesTool(),
         )
 
-        val defaultSeeds = BuiltInSourceIndexes.defaults.joinToString("\n") { "- ${it.name}: ${it.url}" }
+        val defaultSeeds = BuiltInSourceIndexes.defaults.joinToString("\n") { "- ${it.name}: ${it.urls.first()}" }
 
         val systemPrompt = """
             你是 TVA 电视软件的「AI 自动找源助手」。
@@ -285,14 +285,14 @@ class SourceDiscoveryWorkflow @Inject constructor(
         val match = Regex("""^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$""").find(url)
             ?: return null
         val (owner, repo, branch, path) = match.destructured
-        return "https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$path"
+        return "https://gcore.jsdelivr.net/gh/$owner/$repo@$branch/$path"
     }
 
     private fun normalizeGitHubReadmeUrl(url: String): String {
         val repoMatch = Regex("""^https?://github\.com/([^/]+)/([^/?#]+)/?$""").find(url)
         if (repoMatch != null) {
             val (owner, repo) = repoMatch.destructured
-            return "https://cdn.jsdelivr.net/gh/$owner/$repo@main/README.md"
+            return "https://gcore.jsdelivr.net/gh/$owner/$repo@main/README.md"
         }
         return toJsDelivrMirror(url) ?: url
     }

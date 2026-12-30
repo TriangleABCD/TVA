@@ -7,6 +7,7 @@ import com.tva.core.model.VodDetail
 import com.tva.core.model.VodEpisode
 import com.tva.core.model.VodItem
 import com.tva.core.model.VodPlayGroup
+import com.tva.core.network.executeCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -104,7 +105,7 @@ class CmsSiteClient @Inject constructor(
         }
     }
 
-    private fun executeGet(site: SiteConfig, queryParams: Map<String, String>): String {
+    private suspend fun executeGet(site: SiteConfig, queryParams: Map<String, String>): String {
         val parsed = site.api.trim().toHttpUrlOrNull()
             ?: error("Invalid site API URL: ${site.api}")
         val urlBuilder = parsed.newBuilder()
@@ -113,7 +114,7 @@ class CmsSiteClient @Inject constructor(
         val reqBuilder = Request.Builder().url(urlBuilder.build()).get()
         site.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-        okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        okHttpClient.executeCancellable(reqBuilder.build()).use { resp ->
             if (!resp.isSuccessful) {
                 error("Site ${site.name} HTTP ${resp.code}")
             }

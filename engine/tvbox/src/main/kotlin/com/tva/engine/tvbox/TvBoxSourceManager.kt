@@ -6,6 +6,7 @@ import com.tva.core.model.SiteConfig
 import com.tva.core.model.TvBoxConfig
 import com.tva.core.model.VodDetail
 import com.tva.core.model.VodItem
+import com.tva.core.network.executeCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -37,11 +38,13 @@ class TvBoxSourceManager @Inject constructor(
 
     suspend fun fetchRawText(url: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder().url(url.trim()).get().build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code} fetching $url")
-                resp.body?.string().orEmpty()
-            }
+            withTimeoutOrNull(8_000L) {
+                val req = Request.Builder().url(url.trim()).get().build()
+                okHttpClient.executeCancellable(req).use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code} fetching $url")
+                    resp.body?.string().orEmpty()
+                }
+            } ?: error("连接超时: $url")
         }
     }
 

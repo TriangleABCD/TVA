@@ -1,8 +1,10 @@
 package com.tva.engine.playback
 
 import com.tva.core.network.ProbeHttpClient
+import com.tva.core.network.executeCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
@@ -34,10 +36,18 @@ class PlaybackProbe @Inject constructor(
         val started = System.currentTimeMillis()
         runCatching {
             val req = buildRequest(url, headers, rangeFirstBytes = true)
-            httpClient.newCall(req).execute().use { resp ->
+            val resp = withTimeoutOrNull(4_500L) {
+                httpClient.executeCancellable(req)
+            } ?: return@withContext StreamProbeResult(
+                playable = false,
+                httpCode = -1,
+                ttffMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                failureReason = "连接超时",
+            )
+            resp.use { r ->
                 val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                val code = resp.code
-                val contentType = resp.header("Content-Type").orEmpty()
+                val code = r.code
+                val contentType = r.header("Content-Type").orEmpty()
                 if (code !in 200..299) {
                     return@withContext StreamProbeResult(
                         playable = false,
@@ -63,7 +73,7 @@ class PlaybackProbe @Inject constructor(
                     )
                 }
 
-                val playlistBody = resp.body?.string().orEmpty()
+                val playlistBody = r.body?.string().orEmpty()
                 if (!playlistBody.contains("#EXTM3U")) {
                     return@withContext StreamProbeResult(
                         playable = false,
@@ -89,17 +99,27 @@ class PlaybackProbe @Inject constructor(
 
                 val resolvedSegment = resolveRelativeUrl(url, firstEntry)
                 val segReq = buildRequest(resolvedSegment, headers, rangeFirstBytes = true)
-                httpClient.newCall(segReq).execute().use { segResp ->
+                val segResp = withTimeoutOrNull(4_000L) {
+                    httpClient.executeCancellable(segReq)
+                } ?: return@withContext StreamProbeResult(
+                    playable = false,
+                    httpCode = -1,
+                    ttffMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                    isHls = true,
+                    resolvedSegmentUrl = resolvedSegment,
+                    failureReason = "视频分片超时",
+                )
+                segResp.use { sr ->
                     val totalElapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    val ok = segResp.code in 200..299
+                    val ok = sr.code in 200..299
                     StreamProbeResult(
                         playable = ok,
-                        httpCode = segResp.code,
+                        httpCode = sr.code,
                         ttffMs = totalElapsed,
-                        contentType = segResp.header("Content-Type").orEmpty(),
+                        contentType = sr.header("Content-Type").orEmpty(),
                         isHls = true,
                         resolvedSegmentUrl = resolvedSegment,
-                        failureReason = if (ok) "" else "Segment HTTP ${segResp.code}",
+                        failureReason = if (ok) "" else "Segment HTTP ${sr.code}",
                     )
                 }
             }

@@ -58,7 +58,7 @@ class SiteHealthProber @Inject constructor(
             )
         }
 
-        val homeResult = withTimeoutOrNull(5_500L) {
+        val homeResult = withTimeoutOrNull(4_000L) {
             sourceManager.fetchHome(site)
         } ?: return HealthReport(
             siteKey = site.key,
@@ -97,7 +97,7 @@ class SiteHealthProber @Inject constructor(
             )
         }
 
-        val samples = home.items.take(2)
+        val samples = home.items.take(1)
         var probedStreams = 0
         var playableStreams = 0
         var totalTtff = 0L
@@ -105,7 +105,7 @@ class SiteHealthProber @Inject constructor(
         var cleanGroups = 0
 
         for (item in samples) {
-            val detail = withTimeoutOrNull(5_000L) {
+            val detail = withTimeoutOrNull(4_000L) {
                 sourceManager.fetchDetail(site, item.id).getOrNull()
             } ?: continue
 
@@ -162,8 +162,8 @@ class SiteHealthProber @Inject constructor(
 
     suspend fun auditConfig(
         config: TvBoxConfig,
-        maxSitesToProbe: Int = 18,
-        maxConcurrency: Int = 6,
+        maxSitesToProbe: Int = 14,
+        maxConcurrency: Int = 7,
     ): ConfigProbeOutcome = coroutineScope {
         val supported = sourceManager.filterSupportedVodSites(config).take(maxSitesToProbe)
         val semaphore = Semaphore(maxConcurrency)
