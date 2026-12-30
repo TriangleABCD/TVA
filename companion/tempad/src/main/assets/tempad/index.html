@@ -23,7 +23,7 @@
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 680px;
+      max-width: 720px;
       margin-inline: auto;
     }
     header {
@@ -32,37 +32,48 @@
       justify-content: space-between;
       border-bottom: 1px solid var(--border);
       padding-bottom: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
     .brand { font-size: 20px; font-weight: 700; color: var(--amber); letter-spacing: 1px; }
     .sub { font-size: 12px; color: var(--muted); }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
     .tab {
-      flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--card); color: var(--muted); font-weight: 600; cursor: pointer;
+      padding: 10px 6px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer;
     }
     .tab.active { border-color: var(--amber); color: var(--amber-soft); background: rgba(245,158,11,0.12); }
     .panel { display: none; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
     .panel.active { display: block; }
+    h3 { margin: 14px 0 8px; font-size: 15px; color: var(--amber-soft); }
+    h3:first-child { margin-top: 0; }
     label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
     input, textarea {
       width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
-      background: #0f1118; color: var(--text); font-size: 15px; outline: none;
+      background: #0f1118; color: var(--text); font-size: 14px; outline: none;
     }
     input:focus, textarea:focus { border-color: var(--amber); }
-    .row { display: flex; gap: 10px; margin-top: 14px; }
+    .row { display: flex; gap: 10px; margin-top: 12px; }
     button.btn {
-      flex: 1; padding: 11px 14px; border-radius: 10px; border: none; font-size: 15px; font-weight: 600; cursor: pointer;
+      flex: 1; padding: 10px 12px; border-radius: 10px; border: none; font-size: 14px; font-weight: 600; cursor: pointer;
     }
     .btn-primary { background: var(--amber); color: #0b0c10; }
     .btn-secondary { background: #222638; color: var(--text); border: 1px solid var(--border); }
-    .status { margin-top: 12px; font-size: 14px; padding: 10px 12px; border-radius: 10px; display: none; white-space: pre-wrap; }
+    .btn-sm { flex: none; padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .status { margin-top: 12px; font-size: 13px; padding: 10px 12px; border-radius: 10px; display: none; white-space: pre-wrap; line-height: 1.5; }
     .status.ok { display: block; background: rgba(34,197,94,0.14); border: 1px solid var(--green); color: #bbf7d0; }
     .status.err { display: block; background: rgba(239,68,68,0.14); border: 1px solid var(--red); color: #fecaca; }
-    .chat-box { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .chat-box { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
     .msg { padding: 10px 12px; border-radius: 10px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
     .msg.user { background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.4); align-self: flex-end; }
     .msg.ai { background: #10131c; border: 1px solid var(--border); align-self: flex-start; }
+    .list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px; border-radius: 10px; background: #10131c; border: 1px solid var(--border); margin-top: 8px;
+    }
+    .badge { padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+    .badge-ok { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge-warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .badge-bad { background: rgba(239,68,68,0.18); color: #fca5a5; }
   </style>
 </head>
 <body>
@@ -71,28 +82,50 @@
       <div class="brand">TVA · TEMPAD</div>
       <div class="sub">For All Timelines. Always Playable.</div>
     </div>
-    <span id="connBadge" class="sub">已连接电视</span>
+    <span class="sub">已连接电视</span>
   </header>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('llm', this)">🔑 模型配置</button>
-    <button class="tab" onclick="switchTab('chat', this)">✨ 时间管家</button>
-    <button class="tab" onclick="switchTab('push', this)">📺 推播测试</button>
+    <button class="tab active" onclick="switchTab('timeline', this)">🛰 时间线</button>
+    <button class="tab" onclick="switchTab('llm', this)">🔑 模型</button>
+    <button class="tab" onclick="switchTab('chat', this)">✨ 管家</button>
+    <button class="tab" onclick="switchTab('push', this)">📺 推播</button>
   </div>
 
-  <section id="panel-llm" class="panel active">
+  <!-- Tab 1: Sacred Timeline (Import, Probe, AI Discover, Rollback) -->
+  <section id="panel-timeline" class="panel active">
+    <h3>导入影视源（支持 TVBox JSON 链接 / 单站 CMS 接口 / 直接粘贴 JSON）</h3>
+    <textarea id="timelineInput" rows="3" placeholder="粘贴 http(s)://...json 或 https://.../api.php/provide/vod/ 或完整 TVBox JSON"></textarea>
+    <div class="row">
+      <button class="btn btn-primary" onclick="importTimeline(true)">🔍 导入并实测探针体检</button>
+      <button class="btn btn-secondary" onclick="importTimeline(false)">⚡ 跳过体检快速导入</button>
+    </div>
+
+    <h3>✨ AI 自动寻源（提供索引页/仓库链接或指令）</h3>
+    <input id="discoverPrompt" placeholder="例如：帮我从 https://... 找一个健康可用的 TVBox 源并测活提交" />
+    <div class="row">
+      <button class="btn btn-primary" onclick="discoverTimeline()">✨ 启动 AI 寻源体检</button>
+      <button class="btn btn-secondary" onclick="auditTimeline()">🩺 重测当前全部站点</button>
+    </div>
+    <div id="timelineStatus" class="status"></div>
+
+    <h3>当前站点健康榜单</h3>
+    <div id="healthList" class="sub">加载中…</div>
+
+    <h3>神圣时间线历史快照（支持一键回滚）</h3>
+    <div id="snapshotList" class="sub">加载中…</div>
+  </section>
+
+  <!-- Tab 2: LLM Settings -->
+  <section id="panel-llm" class="panel">
     <label>OpenAI 兼容 API Base URL</label>
     <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
-
     <label>API Key（本机加密存储，仅直连你填的地址）</label>
     <input id="apiKey" type="password" placeholder="sk-..." />
-
     <label>Fast 模型（搜片 / 伴看 / 字幕精翻）</label>
     <input id="fastModel" placeholder="deepseek-chat" />
-
     <label>Smart 模型（可选 · 爬虫自愈）</label>
     <input id="smartModel" placeholder="deepseek-chat" />
-
     <div class="row">
       <button class="btn btn-primary" onclick="saveLlm()">保存配置</button>
       <button class="btn btn-secondary" onclick="testLlm()">⚡ 测试连通性</button>
@@ -100,6 +133,7 @@
     <div id="llmStatus" class="status"></div>
   </section>
 
+  <!-- Tab 3: TVA Agent Chat -->
   <section id="panel-chat" class="panel">
     <div id="chatBox" class="chat-box">
       <div class="msg ai">你好，我是 TVA 时间管家。告诉我你想看什么类型的电影，或者只记得一点剧情也可以！</div>
@@ -110,7 +144,16 @@
     </div>
   </section>
 
+  <!-- Tab 4: Push Search & Push Play -->
   <section id="panel-push" class="panel">
+    <h3>🔍 推送关键词到电视全站搜索</h3>
+    <input id="searchQuery" placeholder="输入片名，免去电视遥控器打字" />
+    <div class="row">
+      <button class="btn btn-primary" onclick="pushSearch()">🔍 推送到电视搜索</button>
+    </div>
+    <div id="searchStatus" class="status"></div>
+
+    <h3>📺 推送直链到电视全屏播放</h3>
     <label>影片标题</label>
     <input id="pushTitle" value="TVA 测试流 (Big Buck Bunny HLS)" />
     <label>直链地址 (m3u8 / mp4)</label>
@@ -127,6 +170,7 @@
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       el.classList.add('active');
       document.getElementById('panel-' + id).classList.add('active');
+      if (id === 'timeline') loadTimeline();
     }
 
     function showStatus(elId, ok, text) {
@@ -142,6 +186,103 @@
       document.getElementById('apiKey').value = data.maskedApiKey || '';
       document.getElementById('fastModel').value = data.fastModel || '';
       document.getElementById('smartModel').value = data.smartModel || '';
+    }
+
+    async function loadTimeline() {
+      const res = await fetch('/api/timeline');
+      const data = await res.json();
+
+      const healthEl = document.getElementById('healthList');
+      if (!data.healthReports || data.healthReports.length === 0) {
+        healthEl.innerHTML = '<div class="sub">尚未导入或体检任何影视源。请在上方导入链接或使用 AI 寻源。</div>';
+      } else {
+        healthEl.innerHTML = data.healthReports.map(r => {
+          const score = Math.round(r.healthScore || 0);
+          const cls = score >= 65 ? 'badge-ok' : (score >= 35 ? 'badge-warn' : 'badge-bad');
+          return `<div class="list-item">
+            <div><strong>${escapeHtml(r.siteName)}</strong><div class="sub">${escapeHtml(r.note || '')}</div></div>
+            <span class="badge ${cls}">${score} 分</span>
+          </div>`;
+        }).join('');
+      }
+
+      const snapEl = document.getElementById('snapshotList');
+      if (!data.snapshots || data.snapshots.length === 0) {
+        snapEl.innerHTML = '<div class="sub">暂无历史快照</div>';
+      } else {
+        snapEl.innerHTML = data.snapshots.map(s => {
+          const badge = s.active
+            ? '<span class="badge badge-ok">当前生效</span>'
+            : `<button class="btn btn-secondary btn-sm" onclick="rollback(${s.versionId})">↩ 回滚</button>`;
+          return `<div class="list-item">
+            <div><strong>#${s.versionId} ${escapeHtml(s.label)}</strong><div class="sub">${s.activeSiteCount} 站点 · 均分 ${Math.round(s.avgHealthScore || 0)}</div></div>
+            ${badge}
+          </div>`;
+        }).join('');
+      }
+    }
+
+    async function importTimeline(runProbe) {
+      const input = document.getElementById('timelineInput').value.trim();
+      if (!input) return showStatus('timelineStatus', false, '请先粘贴源链接或 JSON 配置');
+      showStatus('timelineStatus', true, runProbe ? '⏳ 正在解析配置并对各站点执行真实起播探针，请稍候…' : '⏳ 正在快速导入配置…');
+      const res = await fetch('/api/timeline/import', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ input, label: runProbe ? 'TemPad 体检导入' : 'TemPad 快速导入', runProbe })
+      });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        const s = data.summary;
+        showStatus('timelineStatus', true, `✅ 已提交神圣时间线快照 #${s.snapshotVersionId}\n可用站点：${s.healthySites}/${s.totalSites}（已剪枝 ${s.prunedSites} 站 · 均分 ${Math.round(s.avgHealthScore)}）`);
+        loadTimeline();
+      } else {
+        showStatus('timelineStatus', false, '❌ 导入失败：' + (data.error || '未知错误'));
+      }
+    }
+
+    async function auditTimeline() {
+      showStatus('timelineStatus', true, '⏳ 正在重新执行全站起播探针与剪枝…');
+      const res = await fetch('/api/timeline/audit', { method: 'POST', body: '{}' });
+      const data = await res.json();
+      if (data.ok && data.summary) {
+        const s = data.summary;
+        showStatus('timelineStatus', true, `✅ 体检完成：${s.healthySites}/${s.totalSites} 健康，已剪枝 ${s.prunedSites} 站`);
+        loadTimeline();
+      } else {
+        showStatus('timelineStatus', false, '❌ 体检失败：' + (data.error || '未知错误'));
+      }
+    }
+
+    async function discoverTimeline() {
+      const instruction = document.getElementById('discoverPrompt').value.trim();
+      if (!instruction) return showStatus('timelineStatus', false, '请输入寻源指令或候选索引页 URL');
+      showStatus('timelineStatus', true, '✨ TVA 时间管家正在调用工具寻源并实测播放流…');
+      const res = await fetch('/api/timeline/discover', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ instruction })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        const traceText = (data.trace || []).join('\n');
+        showStatus('timelineStatus', true, (traceText ? traceText + '\n\n' : '') + data.answer);
+        loadTimeline();
+      } else {
+        showStatus('timelineStatus', false, '❌ 寻源失败：' + (data.error || '请检查 LLM 配置'));
+      }
+    }
+
+    async function rollback(versionId) {
+      const res = await fetch('/api/timeline/rollback', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ versionId })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showStatus('timelineStatus', true, `↩ 已回滚至神圣时间线快照 #${versionId}`);
+        loadTimeline();
+      } else {
+        showStatus('timelineStatus', false, '❌ 回滚失败：' + (data.error || '未知错误'));
+      }
     }
 
     async function saveLlm() {
@@ -171,11 +312,8 @@
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (data.ok) {
-        showStatus('llmStatus', true, '✨ 连通成功 (' + data.latencyMs + 'ms)\n模型回复：' + data.reply);
-      } else {
-        showStatus('llmStatus', false, '❌ 连通失败 (' + data.latencyMs + 'ms)\n' + data.error);
-      }
+      if (data.ok) showStatus('llmStatus', true, '✨ 连通成功 (' + data.latencyMs + 'ms)\n模型回复：' + data.reply);
+      else showStatus('llmStatus', false, '❌ 连通失败 (' + data.latencyMs + 'ms)\n' + data.error);
     }
 
     async function sendChat() {
@@ -202,6 +340,17 @@
       return div;
     }
 
+    async function pushSearch() {
+      const query = document.getElementById('searchQuery').value.trim();
+      if (!query) return;
+      const res = await fetch('/api/tv/search', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query })
+      });
+      const data = await res.json();
+      if (data.ok) showStatus('searchStatus', true, '🔍 已在电视端触发全站并发搜索：' + query);
+      else showStatus('searchStatus', false, '❌ 推送失败：' + (data.error || ''));
+    }
+
     async function pushPlay() {
       const payload = {
         title: document.getElementById('pushTitle').value.trim(),
@@ -215,7 +364,12 @@
       else showStatus('pushStatus', false, '❌ 推送失败：' + (data.error || '未知错误'));
     }
 
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
     loadConfig();
+    loadTimeline();
   </script>
 </body>
 </html>

@@ -3,14 +3,20 @@ package com.tva.companion.tempad
 import android.content.Context
 import com.tva.core.database.LlmConfigStore
 import com.tva.core.model.AgentEvent
+import com.tva.core.model.HealthReport
 import com.tva.core.model.LlmConfig
+import com.tva.core.model.TimelineAuditSummary
+import com.tva.core.model.TimelineSnapshot
 import com.tva.engine.agent.OpenAiCompatibleClient
+import com.tva.engine.agent.SacredTimelineManager
+import com.tva.engine.agent.SourceDiscoveryWorkflow
 import com.tva.engine.agent.TvaAgentRuntime
 import dagger.hilt.android.qualifiers.ApplicationContext
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
@@ -58,6 +64,36 @@ private data class PushPlayRequest(
 )
 
 @Serializable
+private data class PushSearchRequest(val query: String)
+
+@Serializable
+private data class ImportTimelineRequest(
+    val input: String,
+    val label: String = "TemPad 导入",
+    val runProbe: Boolean = true,
+)
+
+@Serializable
+private data class RollbackTimelineRequest(val versionId: Long)
+
+@Serializable
+private data class DiscoverTimelineRequest(val instruction: String)
+
+@Serializable
+private data class TimelineStateResponse(
+    val activeSnapshot: TimelineSnapshot? = null,
+    val snapshots: List<TimelineSnapshot> = emptyList(),
+    val healthReports: List<HealthReport> = emptyList(),
+)
+
+@Serializable
+private data class ImportTimelineResponse(
+    val ok: Boolean,
+    val summary: TimelineAuditSummary? = null,
+    val error: String = "",
+)
+
+@Serializable
 private data class TestConnectionResponse(
     val ok: Boolean,
     val latencyMs: Long,
@@ -67,8 +103,8 @@ private data class TestConnectionResponse(
 
 /**
  * TemPad (时间平板) embedded LAN HTTP server.
- * Zero external dependencies — phone browsers scan QR on TV to configure LLM keys,
- * chat with TVA Agent, and push streams directly to the big screen.
+ * Handles LLM configuration, Sacred Timeline import/audit/discovery/rollback,
+ * TVA Agent chat, push-to-search, and push-to-play on the TV.
  */
 @Singleton
 class TemPadServer @Inject constructor(
@@ -76,6 +112,8 @@ class TemPadServer @Inject constructor(
     private val llmConfigStore: LlmConfigStore,
     private val llmClient: OpenAiCompatibleClient,
     private val agentRuntime: TvaAgentRuntime,
+    private val timelineManager: SacredTimelineManager,
+    private val discoveryWorkflow: SourceDiscoveryWorkflow,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -89,6 +127,9 @@ class TemPadServer @Inject constructor(
 
     private val _pushPlayEvents = MutableSharedFlow<TemPadPushPlayEvent>(extraBufferCapacity = 8)
     val pushPlayEvents: SharedFlow<TemPadPushPlayEvent> = _pushPlayEvents.asSharedFlow()
+
+    private val _pushSearchEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val pushSearchEvents: SharedFlow<String> = _pushSearchEvents.asSharedFlow()
 
     var port: Int = DEFAULT_PORT
         private set
@@ -119,17 +160,24 @@ class TemPadServer @Inject constructor(
             return try {
                 when {
                     method == Method.GET && (path == "/" || path == "/index.html") -> serveIndexHtml()
-                    method == Method.GET && path == "/favicon.ico" -> NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NO_CONTENT, "image/x-icon", "")
+                    method == Method.GET && path == "/favicon.ico" ->
+                        NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NO_CONTENT, "image/x-icon", "")
                     method == Method.GET && path == "/api/config/llm" -> handleGetLlmConfig()
                     method == Method.POST && path == "/api/config/llm" -> handleSaveLlmConfig(readBody(session))
                     method == Method.POST && path == "/api/config/llm/test" -> handleTestLlmConfig(readBody(session))
+                    method == Method.GET && path == "/api/timeline" -> handleGetTimeline()
+                    method == Method.POST && path == "/api/timeline/import" -> handleImportTimeline(readBody(session))
+                    method == Method.POST && path == "/api/timeline/audit" -> handleAuditTimeline()
+                    method == Method.POST && path == "/api/timeline/discover" -> handleDiscoverTimeline(readBody(session))
+                    method == Method.POST && path == "/api/timeline/rollback" -> handleRollbackTimeline(readBody(session))
                     method == Method.POST && path == "/api/agent/chat" -> handleAgentChat(readBody(session))
                     method == Method.POST && path == "/api/tv/play" -> handlePushPlay(readBody(session))
-                    else -> jsonResponse(Response.Status.NOT_FOUND, """{"error":"Not Found: $path"}""")
+                    method == Method.POST && path == "/api/tv/search" -> handlePushSearch(readBody(session))
+                    else -> jsonResponse(NanoHTTPD.Response.Status.NOT_FOUND, """{"error":"Not Found: $path"}""")
                 }
             } catch (e: Exception) {
                 val safeMsg = (e.message ?: "Internal error").replace("\"", "'")
-                jsonResponse(Response.Status.INTERNAL_ERROR, """{"error":"$safeMsg"}""")
+                jsonResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, """{"error":"$safeMsg"}""")
             }
         }
     }
@@ -209,6 +257,107 @@ class TemPadServer @Inject constructor(
         return jsonResponse(NanoHTTPD.Response.Status.OK, body)
     }
 
+    private fun handleGetTimeline(): NanoHTTPD.Response {
+        val state = runBlocking {
+            val active = timelineManager.observeActiveSnapshot().first()
+            val snapshots = timelineManager.observeSnapshots().first().take(10)
+            val health = timelineManager.observeSiteHealth().first()
+            TimelineStateResponse(
+                activeSnapshot = active?.copy(configJson = ""),
+                snapshots = snapshots.map { it.copy(configJson = "") },
+                healthReports = health,
+            )
+        }
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(TimelineStateResponse.serializer(), state),
+        )
+    }
+
+    private fun handleImportTimeline(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(ImportTimelineRequest.serializer(), rawBody)
+        _notifications.tryEmit("🛰 TemPad 正在导入并体检影视源…")
+        val res = runBlocking {
+            timelineManager.importAndAudit(
+                input = req.input,
+                label = req.label.ifBlank { "TemPad 导入" },
+                runProbe = req.runProbe,
+            )
+        }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 神圣时间线已更新：${summary.healthySites}/${summary.totalSites} 站点可用")
+                ImportTimelineResponse(ok = true, summary = summary)
+            },
+            onFailure = { err ->
+                ImportTimelineResponse(ok = false, error = err.message ?: "导入失败")
+            },
+        )
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(ImportTimelineResponse.serializer(), resp),
+        )
+    }
+
+    private fun handleAuditTimeline(): NanoHTTPD.Response {
+        _notifications.tryEmit("🔍 正在对当前神圣时间线执行全站起播探针体检…")
+        val res = runBlocking { timelineManager.reAuditActiveTimeline() }
+        val resp = res.fold(
+            onSuccess = { summary ->
+                _notifications.tryEmit("✅ 体检完成：${summary.healthySites} 站健康，已剪枝 ${summary.prunedSites} 站")
+                ImportTimelineResponse(ok = true, summary = summary)
+            },
+            onFailure = { err ->
+                ImportTimelineResponse(ok = false, error = err.message ?: "体检失败")
+            },
+        )
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(ImportTimelineResponse.serializer(), resp),
+        )
+    }
+
+    private fun handleDiscoverTimeline(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(DiscoverTimelineRequest.serializer(), rawBody)
+        val cfg = llmConfigStore.current()
+        _notifications.tryEmit("✨ 时间管家正在执行自动寻源与探针验活…")
+        val events = runBlocking {
+            discoveryWorkflow.discoverAndHeal(cfg, req.instruction).toList()
+        }
+        val trace = mutableListOf<String>()
+        var answer = ""
+        var error = ""
+        for (ev in events) {
+            when (ev) {
+                is AgentEvent.Thinking -> trace += ev.summary
+                is AgentEvent.ToolStarted -> trace += "🔧 ${ev.displayLabel} (${ev.toolName})"
+                is AgentEvent.ToolFinished -> trace += "${if (ev.success) "✅" else "❌"} ${ev.toolName}: ${ev.brief}"
+                is AgentEvent.FinalAnswer -> answer = ev.content
+                is AgentEvent.Failed -> error = ev.reason
+            }
+        }
+        if (error.isEmpty()) {
+            _notifications.tryEmit("✨ AI 自动寻源完成，神圣时间线已同步")
+        }
+        val resp = ChatResponse(ok = error.isEmpty(), answer = answer, trace = trace, error = error)
+        return jsonResponse(NanoHTTPD.Response.Status.OK, json.encodeToString(ChatResponse.serializer(), resp))
+    }
+
+    private fun handleRollbackTimeline(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(RollbackTimelineRequest.serializer(), rawBody)
+        val res = runBlocking { timelineManager.rollbackTo(req.versionId) }
+        return res.fold(
+            onSuccess = { snap ->
+                _notifications.tryEmit("↩ 已回滚至快照 #${snap.versionId} (${snap.label})")
+                jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true,"versionId":${snap.versionId}}""")
+            },
+            onFailure = { err ->
+                val msg = (err.message ?: "回滚失败").replace("\"", "'")
+                jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":false,"error":"$msg"}""")
+            },
+        )
+    }
+
     private fun handleAgentChat(rawBody: String): NanoHTTPD.Response {
         val req = json.decodeFromString(ChatRequest.serializer(), rawBody)
         val cfg = llmConfigStore.current()
@@ -244,6 +393,15 @@ class TemPadServer @Inject constructor(
         }
         _pushPlayEvents.tryEmit(TemPadPushPlayEvent(title = req.title, streamUrl = req.url))
         _notifications.tryEmit("📺 TemPad 推送播放: ${req.title}")
+        return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
+    }
+
+    private fun handlePushSearch(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(PushSearchRequest.serializer(), rawBody)
+        val q = req.query.trim()
+        require(q.isNotBlank()) { "搜索关键词不能为空" }
+        _pushSearchEvents.tryEmit(q)
+        _notifications.tryEmit("🔍 TemPad 推送搜索: $q")
         return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
     }
 

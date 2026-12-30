@@ -16,12 +16,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.tva.app.ui.ActivePlaybackSession
 import com.tva.app.ui.TvaMainViewModel
+import com.tva.app.ui.screens.DetailScreen
 import com.tva.app.ui.screens.HomeScreen
 import com.tva.app.ui.screens.PlayerScreen
+import com.tva.app.ui.screens.SearchScreen
 import com.tva.app.ui.screens.TemPadSettingsScreen
+import com.tva.app.ui.screens.TimelineHealthScreen
 import com.tva.core.designsystem.components.TvaStatusPill
 import com.tva.core.designsystem.theme.TvaTheme
+import com.tva.core.model.VodEpisode
+import com.tva.core.model.VodPlayGroup
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -35,8 +41,8 @@ class MainActivity : ComponentActivity() {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
                 LaunchedEffect(Unit) {
-                    viewModel.openPlayerSignal.collect {
-                        navController.navigate("player") {
+                    viewModel.navEvents.collect { route ->
+                        navController.navigate(route) {
                             launchSingleTop = true
                         }
                     }
@@ -50,17 +56,41 @@ class MainActivity : ComponentActivity() {
                         composable("home") {
                             HomeScreen(
                                 uiState = uiState,
-                                onPlayDemo = { title, url ->
-                                    viewModel.openPlayback(title, url)
-                                },
+                                onSelectSite = { viewModel.selectSite(it) },
+                                onSelectCategory = { viewModel.selectCategory(it) },
+                                onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
+                                onOpenSearch = { navController.navigate("search") },
+                                onOpenTimelineHealth = { navController.navigate("timeline") },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
+                                onPlayDemo = { title, url -> viewModel.openDirectStreamPlayback(title, url) },
                                 onProbeDemo = { viewModel.probeDemoStream() },
-                                onScenePillClick = { pillName ->
-                                    viewModel.showPill(
-                                        icon = "✨",
-                                        text = "「$pillName」场景非空气荐片将在 M2 接入当前可用源池",
-                                    )
+                            )
+                        }
+                        composable("search") {
+                            SearchScreen(
+                                uiState = uiState,
+                                onQueryChange = { viewModel.updateSearchQuery(it) },
+                                onSearch = { viewModel.performSearch(it) },
+                                onOpenDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable("detail") {
+                            DetailScreen(
+                                uiState = uiState,
+                                onPlayEpisode = { detail, gIdx, epIdx ->
+                                    viewModel.startVodPlayback(detail, gIdx, epIdx)
                                 },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                        composable("timeline") {
+                            TimelineHealthScreen(
+                                uiState = uiState,
+                                onReAudit = { viewModel.reAuditActiveTimeline() },
+                                onRollback = { viewModel.rollbackTimeline(it) },
+                                onOpenTemPad = { navController.navigate("tempad") },
+                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("tempad") {
@@ -71,11 +101,23 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("player") {
-                            val target = uiState.activePlayback
+                            val session = uiState.activePlayback ?: ActivePlaybackSession(
+                                title = TvaMainViewModel.DEMO_HLS_STREAM_TITLE,
+                                playGroups = listOf(
+                                    VodPlayGroup(
+                                        flag = "HLS演示",
+                                        episodes = listOf(VodEpisode("正片", TvaMainViewModel.DEMO_HLS_STREAM_URL)),
+                                    ),
+                                ),
+                            )
                             PlayerScreen(
-                                title = target?.title ?: TvaMainViewModel.DEMO_HLS_STREAM_TITLE,
-                                streamUrl = target?.streamUrl ?: TvaMainViewModel.DEMO_HLS_STREAM_URL,
+                                session = session,
                                 playerFactory = viewModel.playerFactory,
+                                onSwitchEpisode = { gIdx, epIdx, keepPos ->
+                                    viewModel.switchPlaybackEpisode(gIdx, epIdx, keepPos)
+                                },
+                                onSaveProgress = { pos, dur -> viewModel.saveWatchProgress(pos, dur) },
+                                onShowPill = { icon, text -> viewModel.showPill(icon, text) },
                                 onBack = { navController.popBackStack() },
                             )
                         }

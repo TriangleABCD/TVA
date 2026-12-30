@@ -35,6 +35,7 @@ dependencies {
     implementation(projects.engine.tvbox)
     implementation(projects.engine.playback)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.jsoup)
     implementation(libs.coroutines.core)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
