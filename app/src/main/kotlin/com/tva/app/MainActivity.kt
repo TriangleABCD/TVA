@@ -1,6 +1,5 @@
 package com.tva.app
 
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,11 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.tva.app.ui.TvaMainViewModel
 import com.tva.app.ui.screens.HomeScreen
 import com.tva.app.ui.screens.PlayerScreen
@@ -38,10 +35,10 @@ class MainActivity : ComponentActivity() {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
                 LaunchedEffect(Unit) {
-                    viewModel.playRequests.collect { req ->
-                        val encodedTitle = Uri.encode(req.title)
-                        val encodedUrl = Uri.encode(req.streamUrl)
-                        navController.navigate("player/$encodedTitle/$encodedUrl")
+                    viewModel.openPlayerSignal.collect {
+                        navController.navigate("player") {
+                            launchSingleTop = true
+                        }
                     }
                 }
 
@@ -54,7 +51,7 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(
                                 uiState = uiState,
                                 onPlayDemo = { title, url ->
-                                    navController.navigate("player/${Uri.encode(title)}/${Uri.encode(url)}")
+                                    viewModel.openPlayback(title, url)
                                 },
                                 onOpenTemPadSettings = { navController.navigate("tempad") },
                                 onProbeDemo = { viewModel.probeDemoStream() },
@@ -73,18 +70,11 @@ class MainActivity : ComponentActivity() {
                                 onBack = { navController.popBackStack() },
                             )
                         }
-                        composable(
-                            route = "player/{title}/{url}",
-                            arguments = listOf(
-                                navArgument("title") { type = NavType.StringType },
-                                navArgument("url") { type = NavType.StringType },
-                            ),
-                        ) { entry ->
-                            val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                            val url = Uri.decode(entry.arguments?.getString("url").orEmpty())
+                        composable("player") {
+                            val target = uiState.activePlayback
                             PlayerScreen(
-                                title = title,
-                                streamUrl = url,
+                                title = target?.title ?: TvaMainViewModel.DEMO_HLS_STREAM_TITLE,
+                                streamUrl = target?.streamUrl ?: TvaMainViewModel.DEMO_HLS_STREAM_URL,
                                 playerFactory = viewModel.playerFactory,
                                 onBack = { navController.popBackStack() },
                             )

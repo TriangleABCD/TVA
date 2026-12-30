@@ -72,7 +72,7 @@ private data class TestConnectionResponse(
  */
 @Singleton
 class TemPadServer @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val llmConfigStore: LlmConfigStore,
     private val llmClient: OpenAiCompatibleClient,
     private val agentRuntime: TvaAgentRuntime,
@@ -119,6 +119,7 @@ class TemPadServer @Inject constructor(
             return try {
                 when {
                     method == Method.GET && (path == "/" || path == "/index.html") -> serveIndexHtml()
+                    method == Method.GET && path == "/favicon.ico" -> NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NO_CONTENT, "image/x-icon", "")
                     method == Method.GET && path == "/api/config/llm" -> handleGetLlmConfig()
                     method == Method.POST && path == "/api/config/llm" -> handleSaveLlmConfig(readBody(session))
                     method == Method.POST && path == "/api/config/llm/test" -> handleTestLlmConfig(readBody(session))

@@ -24,6 +24,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class ActivePlaybackTarget(
+    val title: String,
+    val streamUrl: String,
+)
+
 data class TvaUiState(
     val temPadUrl: String = "",
     val temPadQrBitmap: Bitmap? = null,
@@ -32,6 +37,7 @@ data class TvaUiState(
     val checkingLlm: Boolean = false,
     val probingDemoStream: Boolean = false,
     val activeStatusPill: StatusPillMessage? = null,
+    val activePlayback: ActivePlaybackTarget? = null,
 )
 
 @HiltViewModel
@@ -46,8 +52,8 @@ class TvaMainViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TvaUiState())
     val uiState: StateFlow<TvaUiState> = _uiState.asStateFlow()
 
-    private val _playRequests = MutableSharedFlow<TemPadPushPlayEvent>(extraBufferCapacity = 4)
-    val playRequests: SharedFlow<TemPadPushPlayEvent> = _playRequests.asSharedFlow()
+    private val _openPlayerSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openPlayerSignal: SharedFlow<Unit> = _openPlayerSignal.asSharedFlow()
 
     init {
         val url = temPadServer.startIfNeeded()
@@ -74,9 +80,16 @@ class TvaMainViewModel @Inject constructor(
 
         viewModelScope.launch {
             temPadServer.pushPlayEvents.collect { event ->
-                _playRequests.tryEmit(event)
+                openPlayback(event.title, event.streamUrl)
             }
         }
+    }
+
+    fun openPlayback(title: String, streamUrl: String) {
+        _uiState.update {
+            it.copy(activePlayback = ActivePlaybackTarget(title = title, streamUrl = streamUrl))
+        }
+        _openPlayerSignal.tryEmit(Unit)
     }
 
     fun testLlmConnection() {

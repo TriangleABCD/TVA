@@ -10,7 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -32,8 +32,24 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.tva.core.designsystem.theme.TvaColors
+
+private fun Modifier.tvConfirmKey(onClick: () -> Unit): Modifier = onKeyEvent { event ->
+    if (event.type == KeyEventType.KeyUp &&
+        (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+    ) {
+        onClick()
+        true
+    } else {
+        false
+    }
+}
 
 @Composable
 fun TvaFocusCard(
@@ -45,11 +61,14 @@ fun TvaFocusCard(
     content: @Composable BoxScope.(isFocused: Boolean) -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
         label = "tva_focus_scale",
     )
 
+    // IMPORTANT: Do NOT place .focusable() before .clickable(); clickable() already owns the
+    // single focus node so both TV D-pad Enter/DPAD_CENTER and mouse clicks invoke onClick.
     Box(
         modifier = modifier
             .scale(scale)
@@ -61,8 +80,12 @@ fun TvaFocusCard(
                 shape = shape,
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
-            .clickable(onClick = onClick),
+            .tvConfirmKey(onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         content(isFocused)
     }
@@ -78,6 +101,7 @@ fun TvaPillButton(
     accent: Boolean = false,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.06f else 1f,
         label = "tva_pill_scale",
@@ -109,8 +133,12 @@ fun TvaPillButton(
         modifier = modifier
             .scale(scale)
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
-            .clickable(onClick = onClick),
+            .tvConfirmKey(onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
