@@ -156,6 +156,8 @@ fun LiveTvScreen(
     }
 
     var isBuffering by remember(streamUrl) { mutableStateOf(true) }
+    var isReady by remember(streamUrl) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(streamUrl) { mutableStateOf(false) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
     var showChannelDrawer by remember { mutableStateOf(false) }
     var showMenuDrawer by remember { mutableStateOf(false) }
@@ -203,13 +205,27 @@ fun LiveTvScreen(
                 object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                        isReady = playbackState == Player.STATE_READY
                         if (playbackState == Player.STATE_READY) {
                             playbackError = null
                         }
+                        if (playbackState == Player.STATE_ENDED) {
+                            isBuffering = false
+                            val switched = tryFailoverLine("当前直播线路已中断")
+                            if (!switched) {
+                                playbackError = "当前频道线路已中断 · 按 ↑/↓ 换台或按菜单键切换/清洗直播源"
+                            }
+                        }
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        hasRenderedFirstFrame = true
+                        playbackError = null
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
                         isBuffering = false
+                        isReady = false
                         val switched = tryFailoverLine("当前直播线路异常")
                         if (!switched) {
                             playbackError = "播放失败（${error.errorCodeName}）· 按 ↑/↓ 换台或按菜单键切换/清洗直播源"
@@ -223,19 +239,37 @@ fun LiveTvScreen(
         }
     }
 
-    // Stall watchdog: 12s continuous buffering -> auto-failover to backup line
+    // Stall & no-video-frame watchdog: 10s continuous buffering OR 5s READY with no rendered frame -> auto-failover
     LaunchedEffect(exoPlayer, streamUrl) {
         var stallTicks = 0
+        var blackFrameTicks = 0
         while (true) {
             delay(500L)
             if (isBuffering && playbackError == null && exoPlayer.playWhenReady) {
                 stallTicks++
-                if (stallTicks >= 24) {
+                if (stallTicks >= 20) {
                     stallTicks = 0
-                    tryFailoverLine("当前线路持续卡顿")
+                    val switched = tryFailoverLine("当前线路持续卡顿")
+                    if (!switched) {
+                        isBuffering = false
+                        playbackError = "当前线路连接超时 · 按 ↑/↓ 换台或按菜单键清洗死台"
+                    }
                 }
             } else {
                 stallTicks = 0
+            }
+
+            if (isReady && !hasRenderedFirstFrame && playbackError == null && exoPlayer.playWhenReady) {
+                blackFrameTicks++
+                if (blackFrameTicks >= 10) {
+                    blackFrameTicks = 0
+                    val switched = tryFailoverLine("当前线路无视频画面")
+                    if (!switched) {
+                        playbackError = "该线路无画面（可能编码不支持或流已失效）· 按 ↑/↓ 换台或按菜单键清洗死台"
+                    }
+                }
+            } else {
+                blackFrameTicks = 0
             }
         }
     }
@@ -337,6 +371,14 @@ fun LiveTvScreen(
                     isFocusable = false
                     isFocusableInTouchMode = false
                 }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
+            },
+            onRelease = { view ->
+                view.player = null
             },
         )
 

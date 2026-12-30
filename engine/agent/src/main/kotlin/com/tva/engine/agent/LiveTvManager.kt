@@ -124,15 +124,15 @@ class LiveTvManager @Inject constructor(
 
         var lastError: Throwable? = null
         for ((label, url, epg) in candidates) {
-            onProgress("正在加载「$label」…")
+            onProgress("正在加载并快速测活「$label」…")
             val res = importPlaylist(
                 input = url,
                 label = label,
                 epgOverride = epg,
-                runQuickClean = false,
+                runQuickClean = true,
             )
             val summary = res.getOrNull()
-            if (summary != null && summary.uniqueChannels > 0) {
+            if (summary != null && summary.reachableChannels > 0) {
                 return Result.success(summary)
             }
             lastError = res.exceptionOrNull() ?: lastError
@@ -170,11 +170,11 @@ class LiveTvManager @Inject constructor(
         var prunedLines = 0
 
         if (runQuickClean) {
-            val cleaned = probeAndCleanChannelList(finalChannels, maxChannelsToProbe = 48)
-            if (cleaned.first.isNotEmpty()) {
-                finalChannels = cleaned.first
-                prunedLines = cleaned.second
-            }
+            val cleaned = probeAndCleanChannelList(finalChannels, maxChannelsToProbe = 32, maxConcurrency = 10)
+            val verifiedAlive = cleaned.first.count { ch -> ch.lines.any { it.latencyMs > 0L && it.reachable } }
+            require(verifiedAlive > 0) { "该直播源前 32 个频道暂不可播，自动尝试下一个源" }
+            finalChannels = cleaned.first
+            prunedLines = cleaned.second
         }
 
         if (llmConfig != null && llmConfig.isConfigured) {

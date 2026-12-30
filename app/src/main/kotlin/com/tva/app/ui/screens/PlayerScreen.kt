@@ -395,6 +395,14 @@ fun PlayerScreen(
                     isFocusableInTouchMode = false
                 }
             },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
+            },
+            onRelease = { view ->
+                view.player = null
+            },
         )
 
         // Fullscreen invisible focus catcher (active whenever overlay, error dialog & companion drawer are closed)

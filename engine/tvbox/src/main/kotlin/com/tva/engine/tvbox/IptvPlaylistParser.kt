@@ -74,8 +74,8 @@ class IptvPlaylistParser @Inject constructor() {
                     pendingLogo = extractAttr(line, "tvg-logo")
                     pendingGroup = extractAttr(line, "group-title")
                     pendingName = line.substringAfterLast(",", "").trim().ifBlank { pendingTvgName }
-                    pendingUa = ""
-                    pendingReferer = ""
+                    pendingUa = extractAttr(line, "http-user-agent").ifBlank { extractAttr(line, "user-agent") }
+                    pendingReferer = extractAttr(line, "http-referrer").ifBlank { extractAttr(line, "http-referer") }
                 }
 
                 line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
@@ -155,6 +155,7 @@ class IptvPlaylistParser @Inject constructor() {
         // Key by canonical channel name so duplicates across M3U/TXT merge into backup lines
         val byCanonical = LinkedHashMap<String, MutableList<RawEntry>>()
         for (entry in rawEntries) {
+            if (isMetadataPlaceholderEntry(entry.rawName, entry.groupName)) continue
             val canonical = normalizeChannelName(entry.rawName)
             if (canonical.isBlank()) continue
             byCanonical.getOrPut(canonical) { mutableListOf() }.add(entry)
@@ -321,6 +322,15 @@ class IptvPlaylistParser @Inject constructor() {
     private fun extractAttr(line: String, attrName: String): String {
         val regex = Regex("""(?i)\b${Regex.escape(attrName)}\s*=\s*"([^"]*)"""")
         return regex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    }
+
+    private fun isMetadataPlaceholderEntry(rawName: String, rawGroup: String): Boolean {
+        val n = rawName.trim()
+        val g = rawGroup.trim()
+        if (g.contains("更新时间") || g.contains("公告") || g.contains("说明") || g.contains("提示")) return true
+        if (n.contains("更新时间") || n.contains("支持作者") || n.contains("免责声明") || n.contains("关注公众号")) return true
+        if (Regex("^\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}(\\s+\\d{1,2}:\\d{2}(:\\d{2})?)?$").matches(n)) return true
+        return false
     }
 
     private fun isSupportedStreamUrl(url: String): Boolean {
