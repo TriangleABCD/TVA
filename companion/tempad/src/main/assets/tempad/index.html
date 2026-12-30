@@ -62,7 +62,7 @@
     .status { margin-top: 12px; font-size: 13px; padding: 10px 12px; border-radius: 10px; display: none; white-space: pre-wrap; line-height: 1.5; }
     .status.ok { display: block; background: rgba(34,197,94,0.14); border: 1px solid var(--green); color: #bbf7d0; }
     .status.err { display: block; background: rgba(239,68,68,0.14); border: 1px solid var(--red); color: #fecaca; }
-    .chat-box { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .chat-box { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
     .msg { padding: 10px 12px; border-radius: 10px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
     .msg.user { background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.4); align-self: flex-end; }
     .msg.ai { background: #10131c; border: 1px solid var(--border); align-self: flex-start; }
@@ -88,7 +88,7 @@
   <div class="tabs">
     <button class="tab active" onclick="switchTab('timeline', this)">📡 片源</button>
     <button class="tab" onclick="switchTab('llm', this)">🔑 AI设置</button>
-    <button class="tab" onclick="switchTab('chat', this)">✨ 问AI</button>
+    <button class="tab" onclick="switchTab('chat', this)">✨ AI观影</button>
     <button class="tab" onclick="switchTab('push', this)">📺 搜片/投屏</button>
   </div>
 
@@ -101,7 +101,7 @@
     </div>
 
     <h3>✨ AI 全网自动找新源（支持自己联网搜索）</h3>
-    <input id="discoverPrompt" placeholder="留空直接点下方按钮即可全网搜索，也可输入补充要求（如：优先4K美剧源）" />
+    <input id="discoverPrompt" placeholder="留空直接点下方按钮即可全网搜索，也可输入补充要求" />
     <div class="row">
       <button class="btn btn-primary" onclick="discoverTimeline()">✨ 启动 AI 全网搜新源</button>
     </div>
@@ -138,25 +138,49 @@
     <div id="llmStatus" class="status"></div>
   </section>
 
-  <!-- Tab 3: AI Chat -->
+  <!-- Tab 3: AI Cinema Companion -->
   <section id="panel-chat" class="panel">
-    <div id="chatBox" class="chat-box">
-      <div class="msg ai">你好！我是 TVA 电视的 AI 助手。告诉我你想看什么类型的电影或电视剧，或者只记得一点剧情也可以！</div>
-    </div>
-    <textarea id="chatInput" rows="2" placeholder="例如：推荐 3 部 90 分钟以内、适合全家人一起看的喜剧电影"></textarea>
+    <h3>🛡 防剧透伴看提问（电视正在播放时直接提问）</h3>
+    <input id="companionQ" placeholder="例如：刚刚进门那个戴眼镜的是谁？第一季干嘛了？" />
     <div class="row">
-      <button class="btn btn-primary" onclick="sendChat()">发送给 AI 助手</button>
+      <button class="btn btn-primary" onclick="askCompanion()">🛡 发送到电视防剧透问答</button>
+    </div>
+    <div id="companionStatus" class="status"></div>
+
+    <h3>🎬 扔推荐帖/片单文字 → 自动生成可播电视片单</h3>
+    <textarea id="playlistInput" rows="3" placeholder="粘贴小红书/知乎/豆瓣推荐帖文字或链接，自动提取片名并验证当前可播，推送到电视首页"></textarea>
+    <div class="row">
+      <button class="btn btn-primary" onclick="extractPlaylist()">✨ 提取并验片推到电视</button>
+    </div>
+    <div id="playlistStatus" class="status"></div>
+
+    <h3>💬 自由问 AI 观影助手</h3>
+    <div id="chatBox" class="chat-box">
+      <div class="msg ai">你好！想看什么类型的电影或剧，随时问我。</div>
+    </div>
+    <textarea id="chatInput" rows="2" placeholder="例如：推荐 3 部 90 分钟以内、适合全家人一起看的喜剧"></textarea>
+    <div class="row">
+      <button class="btn btn-secondary" onclick="sendChat()">发送</button>
     </div>
   </section>
 
-  <!-- Tab 4: Push Search & Push Play -->
+  <!-- Tab 4: Push Search, Subtitle & Push Play -->
   <section id="panel-push" class="panel">
-    <h3>🔍 手机发片名到电视直接搜索</h3>
-    <input id="searchQuery" placeholder="输入电影或电视剧名字，省得拿遥控器打字" />
+    <h3>🔍 手机发片名或模糊剧情到电视搜索</h3>
+    <input id="searchQuery" placeholder="片名或剧情，如：男主困在火星种土豆的电影" />
     <div class="row">
-      <button class="btn btn-primary" onclick="pushSearch()">🔍 发送到电视搜索</button>
+      <button class="btn btn-primary" onclick="pushSearch(false)">🔍 精确片名搜索</button>
+      <button class="btn btn-secondary" onclick="pushSearch(true)">✨ AI 凭剧情找片</button>
     </div>
     <div id="searchStatus" class="status"></div>
+
+    <h3>💬 推送外挂字幕到电视（支持自动 AI 双语精翻）</h3>
+    <textarea id="subInput" rows="2" placeholder="粘贴 .srt / .vtt 字幕直链或直接粘贴 SRT 字幕内容"></textarea>
+    <div class="row">
+      <button class="btn btn-primary" onclick="pushSubtitle(true)">✨ 挂载并 AI 双语精翻</button>
+      <button class="btn btn-secondary" onclick="pushSubtitle(false)">仅挂载原字幕</button>
+    </div>
+    <div id="subStatus" class="status"></div>
 
     <h3>📺 推送视频链接到电视全屏播放</h3>
     <label>影片标题</label>
@@ -228,22 +252,22 @@
     }
 
     async function autoFindSources() {
-      showStatus('timelineStatus', true, '⏳ 正在从内置公开源库自动筛选并测试播放线路，请稍候（约 10 秒）…');
+      showStatus('timelineStatus', true, '⏳ 正在从内置公开源库自动筛选并测试播放线路，请稍候…');
       const res = await fetch('/api/timeline/autofind', { method: 'POST', body: '{}' });
       const data = await res.json();
       if (data.ok && data.summary) {
         const s = data.summary;
-        showStatus('timelineStatus', true, `✅ 已自动为您找好 ${s.healthySites} 个可用片源（屏蔽 ${s.prunedSites} 个失效/广告源），电视首页已同步刷新！`);
+        showStatus('timelineStatus', true, `✅ 已自动找好 ${s.healthySites} 个可用片源（屏蔽 ${s.prunedSites} 个失效/广告源），电视首页已同步刷新！`);
         loadTimeline();
       } else {
-        showStatus('timelineStatus', false, '❌ 自动找源失败：' + (data.error || '请检查网络后重试，或点击「AI 全网搜新源」'));
+        showStatus('timelineStatus', false, '❌ 自动找源失败：' + (data.error || '请检查网络后重试'));
       }
     }
 
     async function importTimeline(runProbe) {
       const input = document.getElementById('timelineInput').value.trim();
       if (!input) return showStatus('timelineStatus', false, '请先粘贴片源链接或 JSON 内容');
-      showStatus('timelineStatus', true, runProbe ? '⏳ 正在检测各站点能否正常播放，请稍候…' : '⏳ 正在快速导入…');
+      showStatus('timelineStatus', true, runProbe ? '⏳ 正在检测各站点能否正常播放…' : '⏳ 正在快速导入…');
       const res = await fetch('/api/timeline/import', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ input, label: runProbe ? '手动导入(已检测)' : '手动快速导入', runProbe })
@@ -251,7 +275,7 @@
       const data = await res.json();
       if (data.ok && data.summary) {
         const s = data.summary;
-        showStatus('timelineStatus', true, `✅ 导入成功（版本 #${s.snapshotVersionId}）\n可用片源：${s.healthySites}/${s.totalSites} 个（已过滤 ${s.prunedSites} 个）`);
+        showStatus('timelineStatus', true, `✅ 导入成功（版本 #${s.snapshotVersionId}）\n可用片源：${s.healthySites}/${s.totalSites} 个`);
         loadTimeline();
       } else {
         showStatus('timelineStatus', false, '❌ 导入失败：' + (data.error || '未知错误'));
@@ -274,7 +298,7 @@
     async function discoverTimeline() {
       const instruction = document.getElementById('discoverPrompt').value.trim() ||
         '请帮我联网搜索最新可用的 TVBox 或 MoonTV 影视片源，测试能正常播放后保存启用。';
-      showStatus('timelineStatus', true, '✨ AI 助手正在自己联网搜索片源并实测能否播放，请稍候…');
+      showStatus('timelineStatus', true, '✨ AI 助手正在自己联网搜索片源并实测播放，请稍候…');
       const res = await fetch('/api/timeline/discover', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ instruction })
@@ -300,6 +324,36 @@
         loadTimeline();
       } else {
         showStatus('timelineStatus', false, '❌ 恢复失败：' + (data.error || '未知错误'));
+      }
+    }
+
+    async function askCompanion() {
+      const q = document.getElementById('companionQ').value.trim();
+      if (!q) return showStatus('companionStatus', false, '请先输入想问的问题');
+      const res = await fetch('/api/ai/companion-ask', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ question: q })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById('companionQ').value = '';
+        showStatus('companionStatus', true, '🛡 已发送到电视右侧「防剧透伴看抽屉」回答！');
+      } else {
+        showStatus('companionStatus', false, '❌ 发送失败：' + (data.error || ''));
+      }
+    }
+
+    async function extractPlaylist() {
+      const input = document.getElementById('playlistInput').value.trim();
+      if (!input) return showStatus('playlistStatus', false, '请先粘贴推荐文章内容或链接');
+      showStatus('playlistStatus', true, '⏳ AI 正在提取片名并在当前片源里逐一验活，请稍候…');
+      const res = await fetch('/api/ai/playlist', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ input })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showStatus('playlistStatus', true, `✅ ${data.summary}\n共找到 ${data.count} 部当下点开就能播的影片，已推送到电视首页！`);
+      } else {
+        showStatus('playlistStatus', false, '❌ 提取失败：' + (data.error || ''));
       }
     }
 
@@ -358,15 +412,26 @@
       return div;
     }
 
-    async function pushSearch() {
+    async function pushSearch(fuzzy) {
       const query = document.getElementById('searchQuery').value.trim();
-      if (!query) return;
+      if (!query) return showStatus('searchStatus', false, '请先输入片名或剧情描述');
       const res = await fetch('/api/tv/search', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query })
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ query, fuzzy })
       });
       const data = await res.json();
-      if (data.ok) showStatus('searchStatus', true, '🔍 已在电视端开始搜索：' + query);
-      else showStatus('searchStatus', false, '❌ 推送失败：' + (data.error || ''));
+      if (data.ok) showStatus('searchStatus', true, fuzzy ? '✨ 已在电视端启动 AI 凭剧情找片！' : ('🔍 已在电视端搜索：' + query));
+      else showStatus('searchStatus', false, '❌ 发送失败：' + (data.error || ''));
+    }
+
+    async function pushSubtitle(autoTranslate) {
+      const urlOrSrt = document.getElementById('subInput').value.trim();
+      if (!urlOrSrt) return showStatus('subStatus', false, '请粘贴字幕链接或 SRT 内容');
+      const res = await fetch('/api/tv/subtitle', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ urlOrSrt, autoTranslate })
+      });
+      const data = await res.json();
+      if (data.ok) showStatus('subStatus', true, autoTranslate ? '✨ 字幕已发往电视并启动 AI 双语精翻！' : '💬 字幕已挂载到电视播放器');
+      else showStatus('subStatus', false, '❌ 推送失败：' + (data.error || ''));
     }
 
     async function pushPlay() {

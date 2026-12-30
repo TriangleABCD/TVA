@@ -7,6 +7,8 @@ import com.tva.core.model.HealthReport
 import com.tva.core.model.LlmConfig
 import com.tva.core.model.TimelineAuditSummary
 import com.tva.core.model.TimelineSnapshot
+import com.tva.core.model.VerifiedRecommendationResult
+import com.tva.engine.agent.AiMediaDiscoveryWorkflow
 import com.tva.engine.agent.OpenAiCompatibleClient
 import com.tva.engine.agent.SacredTimelineManager
 import com.tva.engine.agent.SourceDiscoveryWorkflow
@@ -27,6 +29,11 @@ import javax.inject.Singleton
 data class TemPadPushPlayEvent(
     val title: String,
     val streamUrl: String,
+)
+
+data class TemPadPushSubtitleEvent(
+    val urlOrSrt: String,
+    val autoTranslate: Boolean,
 )
 
 @Serializable
@@ -59,17 +66,40 @@ private data class ChatResponse(
 
 @Serializable
 private data class PushPlayRequest(
-    val title: String = "TemPad 推送影片",
+    val title: String = "手机推送影片",
     val url: String,
 )
 
 @Serializable
-private data class PushSearchRequest(val query: String)
+private data class PushSearchRequest(
+    val query: String,
+    val fuzzy: Boolean = false,
+)
+
+@Serializable
+private data class PlaylistExtractRequest(val input: String)
+
+@Serializable
+private data class PlaylistExtractResponse(
+    val ok: Boolean,
+    val summary: String = "",
+    val count: Int = 0,
+    val error: String = "",
+)
+
+@Serializable
+private data class CompanionAskRequest(val question: String)
+
+@Serializable
+private data class PushSubtitleRequest(
+    val urlOrSrt: String,
+    val autoTranslate: Boolean = true,
+)
 
 @Serializable
 private data class ImportTimelineRequest(
     val input: String,
-    val label: String = "TemPad 导入",
+    val label: String = "手机导入",
     val runProbe: Boolean = true,
 )
 
@@ -77,7 +107,7 @@ private data class ImportTimelineRequest(
 private data class RollbackTimelineRequest(val versionId: Long)
 
 @Serializable
-private data class DiscoverTimelineRequest(val instruction: String)
+private data class DiscoverTimelineRequest(val instruction: String = "")
 
 @Serializable
 private data class TimelineStateResponse(
@@ -102,9 +132,7 @@ private data class TestConnectionResponse(
 )
 
 /**
- * TemPad (时间平板) embedded LAN HTTP server.
- * Handles LLM configuration, Sacred Timeline import/audit/discovery/rollback,
- * TVA Agent chat, push-to-search, and push-to-play on the TV.
+ * Embedded LAN HTTP server for the mobile companion web UI ("手机助手").
  */
 @Singleton
 class TemPadServer @Inject constructor(
@@ -114,6 +142,7 @@ class TemPadServer @Inject constructor(
     private val agentRuntime: TvaAgentRuntime,
     private val timelineManager: SacredTimelineManager,
     private val discoveryWorkflow: SourceDiscoveryWorkflow,
+    private val mediaDiscoveryWorkflow: AiMediaDiscoveryWorkflow,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -128,8 +157,17 @@ class TemPadServer @Inject constructor(
     private val _pushPlayEvents = MutableSharedFlow<TemPadPushPlayEvent>(extraBufferCapacity = 8)
     val pushPlayEvents: SharedFlow<TemPadPushPlayEvent> = _pushPlayEvents.asSharedFlow()
 
-    private val _pushSearchEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val pushSearchEvents: SharedFlow<String> = _pushSearchEvents.asSharedFlow()
+    private val _pushSearchEvents = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 8)
+    val pushSearchEvents: SharedFlow<Pair<String, Boolean>> = _pushSearchEvents.asSharedFlow()
+
+    private val _pushPlaylistEvents = MutableSharedFlow<VerifiedRecommendationResult>(extraBufferCapacity = 4)
+    val pushPlaylistEvents: SharedFlow<VerifiedRecommendationResult> = _pushPlaylistEvents.asSharedFlow()
+
+    private val _pushCompanionQuestions = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val pushCompanionQuestions: SharedFlow<String> = _pushCompanionQuestions.asSharedFlow()
+
+    private val _pushSubtitleEvents = MutableSharedFlow<TemPadPushSubtitleEvent>(extraBufferCapacity = 4)
+    val pushSubtitleEvents: SharedFlow<TemPadPushSubtitleEvent> = _pushSubtitleEvents.asSharedFlow()
 
     var port: Int = DEFAULT_PORT
         private set
@@ -172,8 +210,11 @@ class TemPadServer @Inject constructor(
                     method == Method.POST && path == "/api/timeline/discover" -> handleDiscoverTimeline(readBody(session))
                     method == Method.POST && path == "/api/timeline/rollback" -> handleRollbackTimeline(readBody(session))
                     method == Method.POST && path == "/api/agent/chat" -> handleAgentChat(readBody(session))
+                    method == Method.POST && path == "/api/ai/playlist" -> handleExtractPlaylist(readBody(session))
+                    method == Method.POST && path == "/api/ai/companion-ask" -> handleCompanionAsk(readBody(session))
                     method == Method.POST && path == "/api/tv/play" -> handlePushPlay(readBody(session))
                     method == Method.POST && path == "/api/tv/search" -> handlePushSearch(readBody(session))
+                    method == Method.POST && path == "/api/tv/subtitle" -> handlePushSubtitle(readBody(session))
                     else -> jsonResponse(NanoHTTPD.Response.Status.NOT_FOUND, """{"error":"Not Found: $path"}""")
                 }
             } catch (e: Exception) {
@@ -187,7 +228,7 @@ class TemPadServer @Inject constructor(
         val html = runCatching {
             context.assets.open("tempad/index.html").bufferedReader().use { it.readText() }
         }.getOrElse {
-            "<html><body><h1>TVA TemPad</h1><p>Missing assets/tempad/index.html</p></body></html>"
+            "<html><body><h1>TVA 手机助手</h1><p>Missing assets/tempad/index.html</p></body></html>"
         }
         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "text/html; charset=utf-8", html)
     }
@@ -378,6 +419,47 @@ class TemPadServer @Inject constructor(
         )
     }
 
+    private fun handleExtractPlaylist(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(PlaylistExtractRequest.serializer(), rawBody)
+        val cfg = llmConfigStore.current()
+        _notifications.tryEmit("✨ 正在从手机分享内容提取片单并逐一验证片源…")
+        val res = runBlocking {
+            val activeSites = timelineManager.observeActiveSites().first()
+            val health = timelineManager.observeSiteHealth().first().associateBy { it.siteKey }
+            mediaDiscoveryWorkflow.extractVerifiedPlaylistFromTextOrUrl(cfg, req.input, activeSites, health)
+        }
+        val resp = res.fold(
+            onSuccess = { playlist ->
+                _pushPlaylistEvents.tryEmit(playlist)
+                _notifications.tryEmit("🎬 已生成手机片单：${playlist.items.size} 部实测可播影片已置顶首页！")
+                PlaylistExtractResponse(ok = true, summary = playlist.summary, count = playlist.items.size)
+            },
+            onFailure = { err ->
+                PlaylistExtractResponse(ok = false, error = err.message ?: "片单提取失败")
+            },
+        )
+        return jsonResponse(
+            NanoHTTPD.Response.Status.OK,
+            json.encodeToString(PlaylistExtractResponse.serializer(), resp),
+        )
+    }
+
+    private fun handleCompanionAsk(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(CompanionAskRequest.serializer(), rawBody)
+        val q = req.question.trim()
+        require(q.isNotBlank()) { "问题不能为空" }
+        _pushCompanionQuestions.tryEmit(q)
+        return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
+    }
+
+    private fun handlePushSubtitle(rawBody: String): NanoHTTPD.Response {
+        val req = json.decodeFromString(PushSubtitleRequest.serializer(), rawBody)
+        require(req.urlOrSrt.isNotBlank()) { "请输入字幕链接或 SRT 内容" }
+        _pushSubtitleEvents.tryEmit(TemPadPushSubtitleEvent(req.urlOrSrt.trim(), req.autoTranslate))
+        _notifications.tryEmit("💬 已收到手机推送字幕，正在挂载到电视播放器…")
+        return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
+    }
+
     private fun handleAgentChat(rawBody: String): NanoHTTPD.Response {
         val req = json.decodeFromString(ChatRequest.serializer(), rawBody)
         val cfg = llmConfigStore.current()
@@ -419,9 +501,9 @@ class TemPadServer @Inject constructor(
     private fun handlePushSearch(rawBody: String): NanoHTTPD.Response {
         val req = json.decodeFromString(PushSearchRequest.serializer(), rawBody)
         val q = req.query.trim()
-        require(q.isNotBlank()) { "搜索关键词不能为空" }
-        _pushSearchEvents.tryEmit(q)
-        _notifications.tryEmit("🔍 手机推送搜索: $q")
+        require(q.isNotBlank()) { "搜索内容不能为空" }
+        _pushSearchEvents.tryEmit(q to req.fuzzy)
+        _notifications.tryEmit(if (req.fuzzy) "✨ 手机发起 AI 凭剧情找片" else "🔍 手机推送搜索: $q")
         return jsonResponse(NanoHTTPD.Response.Status.OK, """{"ok":true}""")
     }
 

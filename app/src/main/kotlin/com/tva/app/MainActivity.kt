@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onAutoFindSources = { viewModel.autoFindSourcesFromDefaults() },
                                 onAiDiscoverSources = { viewModel.aiAutoDiscoverSources() },
+                                onSceneRecommend = { label, prompt -> viewModel.triggerSceneRecommendation(label, prompt) },
+                                onClearSceneRecs = { viewModel.clearSceneRecommendation() },
                                 onSelectSite = { viewModel.selectSite(it) },
                                 onSelectCategory = { viewModel.selectCategory(it) },
                                 onOpenVodDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onSearch = { viewModel.performSearch(it) },
+                                onFuzzySearch = { viewModel.performFuzzySearch(it) },
                                 onOpenDetail = { siteKey, vodId -> viewModel.openVodDetail(siteKey, vodId) },
                                 onBack = { navController.popBackStack() },
                             )
@@ -108,18 +111,25 @@ class MainActivity : ComponentActivity() {
                                 title = TvaMainViewModel.DEMO_HLS_STREAM_TITLE,
                                 playGroups = listOf(
                                     VodPlayGroup(
-                                        flag = "HLS演示",
+                                        flag = "演示视频",
                                         episodes = listOf(VodEpisode("正片", TvaMainViewModel.DEMO_HLS_STREAM_URL)),
                                     ),
                                 ),
                             )
                             PlayerScreen(
+                                uiState = uiState,
                                 session = session,
                                 playerFactory = viewModel.playerFactory,
                                 onSwitchEpisode = { gIdx, epIdx, keepPos ->
                                     viewModel.switchPlaybackEpisode(gIdx, epIdx, keepPos)
                                 },
+                                onReportPosition = { viewModel.reportPlaybackPosition(it) },
                                 onSaveProgress = { pos, dur -> viewModel.saveWatchProgress(pos, dur) },
+                                onToggleCompanionDrawer = { viewModel.setCompanionDrawerOpen(it) },
+                                onAskCompanion = { q, pos -> viewModel.askCompanionQuestion(q, pos) },
+                                onTranslateSubtitles = { pos -> viewModel.translateLoadedSubtitles(pos) },
+                                onToggleBilingual = { viewModel.toggleBilingualSubtitles() },
+                                onToggleAdSkip = { viewModel.toggleAdSkipEnabled() },
                                 onShowPill = { icon, text -> viewModel.showPill(icon, text) },
                                 onBack = { navController.popBackStack() },
                             )

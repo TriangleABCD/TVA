@@ -37,6 +37,8 @@ fun HomeScreen(
     uiState: TvaUiState,
     onAutoFindSources: () -> Unit,
     onAiDiscoverSources: () -> Unit,
+    onSceneRecommend: (label: String, instruction: String) -> Unit,
+    onClearSceneRecs: () -> Unit,
     onSelectSite: (String) -> Unit,
     onSelectCategory: (String) -> Unit,
     onOpenVodDetail: (siteKey: String, vodId: String) -> Unit,
@@ -87,13 +89,117 @@ fun HomeScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvaPillButton(text = "搜索", leadingEmoji = "🔍", onClick = onOpenSearch)
+                TvaPillButton(text = "搜片/AI找片", leadingEmoji = "🔍", onClick = onOpenSearch)
                 TvaPillButton(
                     text = "片源管理 (${uiState.activeSites.size})",
                     leadingEmoji = "📡",
                     onClick = onOpenTimelineHealth,
                 )
                 TvaPillButton(text = "手机助手", leadingEmoji = "📱", onClick = onOpenTemPadSettings)
+            }
+        }
+
+        // L2 Zero-Typing AI Scene Recommendation Pills (when sources exist)
+        if (uiState.activeSites.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val scenes = listOf(
+                    Triple("🎲", "今晚随便看", "节奏明快、口碑极佳、适合下班放松的热门高分电影或迷你剧"),
+                    Triple("⏱", "90分钟轻松下饭", "片长适中、轻松解压、不烧脑、笑点自然的高分喜剧或温情片"),
+                    Triple("🔥", "近期高分必看", "近三年口碑炸裂、悬疑或科幻题材的豆瓣高分电影和热播剧"),
+                    Triple("👨‍👩‍👧", "适合全家看", "适合父母和孩子一起在客厅看、合家欢、无低俗和恐怖镜头的经典佳作"),
+                )
+                scenes.forEach { (emoji, label, prompt) ->
+                    TvaPillButton(
+                        text = label,
+                        leadingEmoji = emoji,
+                        selected = uiState.activeSceneRecs?.sceneLabel == label,
+                        onClick = { onSceneRecommend(label, prompt) },
+                    )
+                }
+            }
+        }
+
+        // Verified Non-Air AI Recommendations Row
+        if (uiState.loadingSceneRecs) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TvaColors.SurfaceCard)
+                    .border(1.dp, TvaColors.TvaAmber.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(16.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = TvaColors.TvaAmber,
+                    modifier = Modifier.height(22.dp).width(22.dp),
+                    strokeWidth = 2.5.dp,
+                )
+                Text(
+                    text = "AI 正在挑片并在你当前可用片源里逐一核验，确保每部点开就能播…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvaColors.TvaAmberSoft,
+                )
+            }
+        } else {
+            uiState.activeSceneRecs?.let { recs ->
+                if (recs.items.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(TvaColors.SurfaceCard)
+                            .border(1.dp, TvaColors.TvaAmber.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    text = "✨ AI 精选可播 · ${recs.sceneLabel}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TvaColors.TvaAmberSoft,
+                                )
+                                if (recs.summary.isNotBlank()) {
+                                    Text(
+                                        text = recs.summary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TvaColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            TvaPillButton(text = "收起推荐", onClick = onClearSceneRecs)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            recs.items.forEach { item ->
+                                TvaPosterCard(
+                                    title = item.title,
+                                    posterUrl = item.posterUrl,
+                                    topBadge = "已验可播",
+                                    subtitle = item.reasonTag.ifBlank { item.remarks },
+                                    onClick = { onOpenVodDetail(item.siteKey, item.id) },
+                                    modifier = Modifier.width(172.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
